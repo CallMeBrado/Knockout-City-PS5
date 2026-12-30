@@ -323,6 +323,10 @@ void koc_port_begin(const char *from)
         snprintf(address, sizeof(address), "%llx", (unsigned long long)(uintptr_t)&overlay);
         (void)setenv("PW_KOC_OVERLAY", address, 1);
     }
+    /* PlayStation button icons. The game picks its icons by the kind of controller SDL reports, and Wine presents the
+     * DualSense as an Xbox one. This is SDL's own switch for the kind; the buttons themselves stay as they are. SDL calls
+     * an XInput controller 045e:02fd when Windows' list of devices doesn't tell; the others are what Wine and newer SDLs say. */
+    (void)setenv("SDL_GAMECONTROLLERTYPE", "0x045e/0x02fd=PS5,0x045e/0x028e=PS5,0x045e/0x02a1=PS5", 1);
     /* The names this player goes by never go into a report. */
     if (!koc_account_load(from, &account)) koc_scrub_name(&scrub, account.name);
     if (!koc_choices_load(from, &choices)) koc_scrub_name(&scrub, choices.player);
