@@ -4,7 +4,7 @@ folder and profile for Knockout City. No game files go in.
 
   python build-app.py [--title FOLDER_IN_OUT]
 """
-import argparse, re, shutil, subprocess, sys
+import argparse, re, shutil, struct, subprocess, sys
 from pathlib import Path
 
 A = Path(__file__).resolve().parent
@@ -31,6 +31,12 @@ for name in ("pic0.dds", "pic1.dds"):
     shutil.copy(art / "pic0.dds", OUT / "sce_sys" / name)
 (OUT / "mesa-zink-manifest.json").unlink()
 shutil.copytree(A / "reference-sdt" / "LICENSES" / "dxvk", OUT / "LICENSES" / "dxvk")
+THIRD = A / "signin" / "third_party"     # what the app's own start screen and menu are built with
+for name, text in (("DejaVu.txt", "DejaVu-LICENSE.txt"), ("zlib.txt", "zlib/LICENSE"), ("zstd.txt", "zstd/LICENSE"), ("LZMA-SDK.txt", "lzma/README.txt")):
+    shutil.copy(THIRD / text, OUT / "LICENSES" / name)
+shutil.copy(A.parent / "TELEMETRY.md", OUT / "TELEMETRY.md")
+with open(OUT / "THIRD_PARTY.md", "a", encoding="utf-8", newline="\n") as notes:
+    notes.write((A / "title" / "THIRD_PARTY-knockout-city.md").read_text(encoding="utf-8"))
 
 resources = OUT / "resources"
 prefix = resources / "prefixes" / GAME
@@ -59,6 +65,27 @@ for line in (SDT / "manifest.tsv").read_text(encoding="utf-8").splitlines():
     target.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy(origin, target)
     placed.add(target.name.lower())
+# Wine's programs and old helper libraries that this game never asks for: it is 64-bit, draws with Vulkan, and has no
+# use for a browser, a debugger, installers, video players or the DirectX extras of other games. Left out of both places.
+UNUSED = re.compile(r"(?i)^(xactengine\d.*|xaudio2_[0-6]|x3daudio1_.*|xapofx1_.*|d3dx9_\d+|d3dx10.*|d3dx11.*|d3dcompiler_(3\d|4[0-2])|"
+                    r"winedbg|winecfg|winefile|winemine|winhlp32|wordpad|taskmgr|iexplore|ieframe|mshtml|jscript|vbscript|msxml\d.*|"
+                    r"quartz|wmp|wmplayer|wmphoto|msi|msiexec|msihnd|dplayx|dpnet|dpnhpast|dpnhupnp|hhctrl|"
+                    r"msvcp(60|70|71|80|90|100|110|120)|msvcr(70|71|80|90|100|110|120))\.(dll|exe|ocx|acm|ax|drv)$")
+def imports(p):                          # the libraries a program names in its import and delayed import tables
+    b = p.read_bytes()
+    if b[:2] != b"MZ": return set()
+    pe = struct.unpack_from("<I", b, 60)[0]
+    n, o = struct.unpack_from("<H", b, pe + 6)[0], struct.unpack_from("<H", b, pe + 20)[0]
+    secs = [struct.unpack_from("<8sIIII", b, pe + 24 + o + 40 * i) for i in range(n)]
+    at = lambda r: next(r - s[2] + s[4] for s in secs if s[2] <= r < s[2] + max(s[1], s[3]))
+    names = set()
+    for directory, step, name in ((1, 20, 12), (13, 32, 4)):
+        entry = struct.unpack_from("<I", b, pe + 24 + 112 + 8 * directory)[0]
+        if not entry: continue
+        entry = at(entry)
+        while (r := struct.unpack_from("<I", b, entry + name)[0]):
+            names.add(b[at(r):b.index(b"\0", at(r))].decode("latin-1").lower()); entry += step
+    return names
 extra = 0
 for f in PE.iterdir():                   # and the rest of Wine's own programs: which ones this game uses isn't known yet
     if f.suffix in (".dll", ".exe", ".drv", ".ocx", ".cpl", ".acm", ".ax", ".sys") and f.name.lower() not in placed:
@@ -73,6 +100,17 @@ for folder in (system32, OUT / "win" / "wine" / "lib" / "wine" / "x86_64-windows
 for name in ("explorer.exe",):
     if not (windows / name).is_file():
         shutil.copy(PE / name, windows / name)
+
+dropped = [f for folder in (system32, OUT / "win" / "wine" / "lib" / "wine" / "x86_64-windows") for f in folder.iterdir() if UNUSED.match(f.name)]
+gone = {f.name.lower() for f in dropped}
+while True:                              # nothing that stays may need one that goes: what does, stays (and what that needs)
+    asked = set().union(*(imports(f) for f in PE.iterdir() if f.is_file() and f.name.lower() not in gone)) & gone
+    if not asked: break
+    gone -= asked
+saved = 0
+for f in dropped:
+    if f.name.lower() in gone: saved += f.stat().st_size; f.unlink()
+print(f"left out {len(gone)} unused Windows files: {saved / 1e6:.0f} MB")
 
 for reg in prefix.glob("*.reg"):
     text = reg.read_bytes().decode("utf-8")

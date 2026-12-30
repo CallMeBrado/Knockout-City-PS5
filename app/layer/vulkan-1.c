@@ -5,13 +5,15 @@
  *    This layer lets the game start a frame only when the one before it is on the screen (tight), or
  *    when at most one is still waiting (loose), whichever gives the better frame rate. It knows a frame
  *    is on the screen from the images it can acquire: all but the one shown are then free.
- * 2. A frame counter in the top-left corner, when the profile has show_fps = true.
+ * 2. A frame counter in the top-left corner (a setting of the app's menu), and that menu's picture over the game: the
+ *    title draws it (port/koc_port.c) and the layer copies it onto the frame.
  * 3. A line in the log every five seconds.
  *
  * Everything else goes straight to winevulkan.dll (build-layer.py writes the forwards).
  * Environment: PW_KOC_PACE=0 turns 1 off, PW_KOC_WARMUP=n leaves the first n frames alone. */
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan.h>
+#include "koc_overlay.h"
 
 /* --- Windows, without its headers or a C library ------------------------------------------------ */
 #define WINAPI __stdcall
@@ -74,6 +76,14 @@ struct chain {
     VkBuffer buffer;
     VkDeviceMemory memory;
     uint32_t *pixels, black;
+    /* The menu's picture: two of them, so that one is never changed while the console still reads it. */
+    VkFormat format;
+    uint32_t width, height, scale;
+    VkBuffer panel;
+    VkDeviceMemory panel_memory;
+    uint32_t *panel_pixels, panel_width, panel_height, panel_show;
+    uint32_t panel_sequence, panel_slot, panel_used[IMAGES];  /* the slot + 1 that image's last frame read */
+    int panel_failed;
 };
 
 static SRWLOCK lock;
@@ -87,6 +97,7 @@ static VkQueue present_queue;
 static struct chain chains[4];
 static int64_t frequency;
 static int show_counter, pacing = 1;
+static KocOverlay *overlay;                              /* the title's, or none */
 static uint32_t warmup = 300;
 
 /* The pacing's decision, and the five-second line's sums. */
@@ -165,16 +176,16 @@ static void drop_counter(struct chain *c)
     if (c->pool) vk.DestroyCommandPool(c->device, c->pool, 0);
     if (c->buffer) vk.DestroyBuffer(c->device, c->buffer, 0);
     if (c->memory) vk.FreeMemory(c->device, c->memory, 0);
+    if (c->panel) vk.DestroyBuffer(c->device, c->panel, 0);
+    if (c->panel_memory) vk.FreeMemory(c->device, c->panel_memory, 0);
+    c->panel = 0; c->panel_memory = 0;
     c->counter = 0; c->pool = 0; c->buffer = 0; c->memory = 0;
     memset(c->done, 0, sizeof(c->done)); memset(c->drawn, 0, sizeof(c->drawn)); memset(c->submitted, 0, sizeof(c->submitted));
 }
 
-static int make_counter(struct chain *c, uint32_t family)
+static int make_buffer(struct chain *c, VkDeviceSize size, VkBuffer *made, VkDeviceMemory *memory_made, uint32_t **pixels)
 {
-    VkCommandPoolCreateInfo pool = { .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
-                                     .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, .queueFamilyIndex = family };
-    VkBufferCreateInfo buffer = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = (VkDeviceSize)IMAGES * BOX_W * BOX_H * c->dot * c->dot * 4,
-                                  .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT };
+    VkBufferCreateInfo buffer = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = size, .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT };
     VkPhysicalDeviceMemoryProperties memory;
     VkMemoryRequirements need;
     PFN_vkGetPhysicalDeviceMemoryProperties properties =
@@ -182,17 +193,25 @@ static int make_counter(struct chain *c, uint32_t family)
     const VkMemoryPropertyFlags wanted = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
     uint32_t type = 0;
 
-    if (!properties || vk.CreateCommandPool(c->device, &pool, 0, &c->pool)) return 0;
-    VkCommandBufferAllocateInfo commands = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = c->pool,
-                                             .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = c->count };
-    if (vk.AllocateCommandBuffers(c->device, &commands, c->command) || vk.CreateBuffer(c->device, &buffer, 0, &c->buffer)) return 0;
-    vk.GetBufferMemoryRequirements(c->device, c->buffer, &need);
+    if (!properties || vk.CreateBuffer(c->device, &buffer, 0, made)) return 0;
+    vk.GetBufferMemoryRequirements(c->device, *made, &need);
     properties(physical, &memory);
     while (type < memory.memoryTypeCount && !((need.memoryTypeBits >> type & 1) && (memory.memoryTypes[type].propertyFlags & wanted) == wanted)) type++;
     if (type == memory.memoryTypeCount) return 0;
     VkMemoryAllocateInfo allocate = { .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = need.size, .memoryTypeIndex = type };
-    if (vk.AllocateMemory(c->device, &allocate, 0, &c->memory) || vk.BindBufferMemory(c->device, c->buffer, c->memory, 0) ||
-        vk.MapMemory(c->device, c->memory, 0, VK_WHOLE_SIZE, 0, (void **)&c->pixels)) return 0;
+    return !vk.AllocateMemory(c->device, &allocate, 0, memory_made) && !vk.BindBufferMemory(c->device, *made, *memory_made, 0) &&
+           !vk.MapMemory(c->device, *memory_made, 0, VK_WHOLE_SIZE, 0, (void **)pixels);
+}
+
+static int make_counter(struct chain *c, uint32_t family)
+{
+    VkCommandPoolCreateInfo pool = { .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
+                                     .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, .queueFamilyIndex = family };
+    if (vk.CreateCommandPool(c->device, &pool, 0, &c->pool)) return 0;
+    VkCommandBufferAllocateInfo commands = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = c->pool,
+                                             .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = c->count };
+    if (vk.AllocateCommandBuffers(c->device, &commands, c->command) ||
+        !make_buffer(c, (VkDeviceSize)IMAGES * BOX_W * BOX_H * c->dot * c->dot * 4, &c->buffer, &c->memory, &c->pixels)) return 0;
     for (uint32_t i = 0; i < c->count; i++) {
         VkSemaphoreCreateInfo semaphore = { .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
         VkFenceCreateInfo fence = { .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO };
@@ -201,8 +220,47 @@ static int make_counter(struct chain *c, uint32_t family)
     return 1;
 }
 
-/* Copies the counter onto the image after the game's own work; 1 when the present must wait for it. */
-static int add_counter(struct chain *c, VkQueue queue, const VkPresentInfoKHR *info, uint32_t index)
+static uint32_t colour(VkFormat format, uint32_t p)         /* from 0xRRGGBB */
+{
+    const uint32_t r = p >> 16 & 255, g = p >> 8 & 255, b = p & 255;
+    switch (format) {
+    case VK_FORMAT_R8G8B8A8_UNORM: case VK_FORMAT_R8G8B8A8_SRGB: case VK_FORMAT_A8B8G8R8_UNORM_PACK32: case VK_FORMAT_A8B8G8R8_SRGB_PACK32:
+        return 0xff000000u | b << 16 | g << 8 | r;
+    case VK_FORMAT_A2B10G10R10_UNORM_PACK32: return 0xc0000000u | (b << 2 | b >> 6) << 20 | (g << 2 | g >> 6) << 10 | (r << 2 | r >> 6);
+    case VK_FORMAT_A2R10G10B10_UNORM_PACK32: return 0xc0000000u | (r << 2 | r >> 6) << 20 | (g << 2 | g >> 6) << 10 | (b << 2 | b >> 6);
+    default: return p | 0xff000000u;
+    }
+}
+
+/* Takes the title's newest picture when there is one. 1 when there is something to show on this frame. */
+static int take_panel(struct chain *c)
+{
+    const uint32_t show = overlay ? __atomic_load_n(&overlay->show, __ATOMIC_ACQUIRE) : 0;
+    const VkDeviceSize room = (VkDeviceSize)KOC_PANEL_WIDTH * KOC_PANEL_HEIGHT * 4 * c->scale * c->scale;
+    if (!show || c->panel_failed) return 0;
+    const uint32_t sequence = __atomic_load_n(&overlay->sequence, __ATOMIC_ACQUIRE);
+    if (!(sequence & 1) && (sequence != c->panel_sequence || !c->panel)) {
+        const uint32_t w = overlay->width, h = overlay->height, s = c->scale, slot = !c->panel_slot;
+        const uint32_t *from = (const uint32_t *)(uintptr_t)overlay->pixels;
+        if (!from || !w || !h || w > KOC_PANEL_WIDTH || h > KOC_PANEL_HEIGHT || w * s > c->width || h * s > c->height) return 0;
+        if (!c->panel && !make_buffer(c, 2 * room, &c->panel, &c->panel_memory, &c->panel_pixels)) { c->panel_failed = 1; return 0; }
+        for (uint32_t i = 0; i < c->count; i++)
+            if (c->submitted[i] && c->panel_used[i] == slot + 1 && vk.WaitForFences(c->device, 1, &c->done[i], VK_TRUE, 1000000000ull)) return 0;
+        uint32_t *to = c->panel_pixels + (size_t)slot * (room / 4);
+        for (uint32_t y = 0; y < h; y++)
+            for (uint32_t row = 0; row < s; row++, to += w * s)
+                for (uint32_t x = 0; x < w; x++) { const uint32_t p = colour(c->format, from[y * w + x]); for (uint32_t i = 0; i < s; i++) to[x * s + i] = p; }
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);
+        if (__atomic_load_n(&overlay->sequence, __ATOMIC_ACQUIRE) == sequence) {     /* else it changed meanwhile: next frame */
+            c->panel_slot = slot; c->panel_sequence = sequence; c->panel_width = w * s; c->panel_height = h * s;
+        }
+    }
+    c->panel_show = show;
+    return c->panel_width != 0;
+}
+
+/* Copies the counter and the menu onto the image after the game's own work; 1 when the present must wait for it. */
+static int add_counter(struct chain *c, VkQueue queue, const VkPresentInfoKHR *info, uint32_t index, int counter)
 {
     VkPipelineStageFlags stages[8];
     VkCommandBuffer command = c->command[index];
@@ -224,10 +282,19 @@ static int add_counter(struct chain *c, VkQueue queue, const VkPresentInfoKHR *i
         vk.ResetFences(c->device, 1, &c->done[index]);
         c->submitted[index] = 0;
     }
-    draw_counter(c, index);
+    const int panel = take_panel(c);
+    c->panel_used[index] = panel ? c->panel_slot + 1 : 0;
+    if (!panel && !counter) return 0;
+    if (counter) draw_counter(c, index);
     if (vk.BeginCommandBuffer(command, &begin)) return 0;
     vk.CmdPipelineBarrier(command, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, 0, 0, 0, 1, &barrier);
-    vk.CmdCopyBufferToImage(command, c->buffer, c->image[index], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+    if (panel) {
+        VkBufferImageCopy menu = { .bufferOffset = (VkDeviceSize)c->panel_slot * KOC_PANEL_WIDTH * KOC_PANEL_HEIGHT * 4 * c->scale * c->scale,
+            .imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .imageExtent = { c->panel_width, c->panel_height, 1 },
+            .imageOffset = { (int32_t)((c->width - c->panel_width) / 2), (int32_t)(c->panel_show == 2 ? c->height / 20 : (c->height - c->panel_height) / 2), 0 } };
+        vk.CmdCopyBufferToImage(command, c->panel, c->image[index], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &menu);
+    }
+    if (counter) vk.CmdCopyBufferToImage(command, c->buffer, c->image[index], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
     barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT; barrier.dstAccessMask = 0;
     barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL; barrier.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
     vk.CmdPipelineBarrier(command, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, 0, 0, 0, 1, &barrier);
@@ -372,7 +439,9 @@ EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkQueuePresentKHR(VkQueue queue, const VkP
     AcquireSRWLockExclusive(&lock);
     struct chain *c = info->swapchainCount == 1 ? find(info->pSwapchains[0]) : 0;
     present_queue = queue;
-    if (c && c->counter && add_counter(c, queue, info, info->pImageIndices[0])) {
+    const int counter = overlay ? (int)__atomic_load_n(&overlay->show_fps, __ATOMIC_ACQUIRE) : show_counter;
+    if (c && c->counter && (counter || (overlay && __atomic_load_n(&overlay->show, __ATOMIC_ACQUIRE))) &&
+        add_counter(c, queue, info, info->pImageIndices[0], counter)) {
         present.waitSemaphoreCount = 1;
         present.pWaitSemaphores = &c->drawn[info->pImageIndices[0]];
     }
@@ -384,6 +453,7 @@ EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkQueuePresentKHR(VkQueue queue, const VkP
         int64_t time = now();
         if (pace.last && ms(time - pace.last) > line.longest) line.longest = ms(time - pace.last);
         report(time);
+        if (overlay) { __atomic_store_n(&overlay->fps, fps.shown, __ATOMIC_RELAXED); __atomic_store_n(&overlay->frames, pace.all, __ATOMIC_RELEASE); }
         decide(time);
     }
     ReleaseSRWLockExclusive(&lock);
@@ -409,7 +479,7 @@ EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkCreateSwapchainKHR(VkDevice device, cons
     uint32_t dot = (info->imageExtent.height * 4 + 540) / 1080;
     if (dot < 2) dot = 2;
     if (dot > 16) dot = 16;
-    int counter = show_counter && physical && queue_count && black_of(info->imageFormat) && capabilities &&
+    int counter = (show_counter || overlay) && physical && queue_count && black_of(info->imageFormat) && capabilities &&
                   info->imageExtent.width >= (BOX_X + BOX_W) * dot && info->imageExtent.height >= (BOX_Y + BOX_H) * dot &&
                   !capabilities(physical, info->surface, &can) && (can.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT);
     if (counter) changed.imageUsage |= VK_IMAGE_USAGE_TRANSFER_DST_BIT;
@@ -429,6 +499,9 @@ EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkCreateSwapchainKHR(VkDevice device, cons
                 c->black = black_of(info->imageFormat);
                 c->counter = counter;
                 c->dot = dot;
+                c->format = info->imageFormat; c->width = info->imageExtent.width; c->height = info->imageExtent.height;
+                c->scale = koc_overlay_scale(c->height);
+                if (overlay) { __atomic_store_n(&overlay->screen_width, c->width, __ATOMIC_RELEASE); __atomic_store_n(&overlay->screen_height, c->height, __ATOMIC_RELEASE); }
                 if (counter && !make_counter(c, queues[0].family)) drop_counter(c);
             }
         }
@@ -526,6 +599,12 @@ int WINAPI entry(void *module, uint32_t reason, void *reserved)
     /* The profile's show_fps reaches the game as DXVK's own switch, which a Vulkan game ignores. */
     if (environment("DXVK_HUD", value, sizeof(value)))
         for (char *p = value; *p; p++) if (p[0] == 'f' && p[1] == 'p' && p[2] == 's') show_counter = 1;
+    if (environment("PW_KOC_OVERLAY", value, sizeof(value))) {
+        uint64_t at = 0;
+        for (char *p = value; *p; p++) at = at << 4 | (uint64_t)(*p <= '9' ? *p - '0' : (*p | 32) - 'a' + 10);
+        overlay = (KocOverlay *)(uintptr_t)at;
+        if (overlay && overlay->magic != KOC_OVERLAY_MAGIC) overlay = 0;
+    }
     if (environment("PW_KOC_PACE", value, sizeof(value))) pacing = value[0] != '0';
     if (environment("PW_KOC_WARMUP", value, sizeof(value)))
         for (warmup = 0, reason = 0; value[reason] >= '0' && value[reason] <= '9'; reason++) warmup = warmup * 10 + (uint32_t)(value[reason] - '0');

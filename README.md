@@ -25,10 +25,11 @@
 - 🌐 **Online play** on the community's [Pirate Radio](https://kocity.cc) servers, or on a private server without an account.
 - 📱 **Sign in with your phone.** Scan a code and enter 6 numbers.
 - ⚡ **Up to 120 fps and up to 4K,** with a frame counter.
+- ⚙️ **A PS5 settings menu** over the game: hold **L3 and R3** together.
 - 🔄 **Reopens after game updates** and goes back to your server.
 
 > [!NOTE]
-> This is in testing. The Steam download, phone sign-in and online start have worked on a real PS5. The picture choice and reopening after an update are new and haven't been confirmed there yet.
+> This is in testing. The Steam download, phone sign-in and online start have worked on a real PS5. The picture choice, the PS5 settings menu, anonymous logs and reopening after an update are new and haven't been confirmed there yet.
 
 ## Screenshots
 
@@ -86,7 +87,23 @@ After that, you only pick a server.
 | **Performance** | 1440p | Low | About 116 fps |
 | **Quality** | 4K | Higher shadows, lighting and effects | Not measured yet. 4K alone ran at about 80 fps |
 
-Measured in the Hideout, with a 120 Hz TV. All three start in fullscreen. Change it later in the game's video settings, or press **Circle** on the server list.
+Measured in the Hideout, with a 120 Hz TV. All three start in fullscreen. Change it later in the game's video settings, or press **Circle** on the server list, or use the [PS5 settings](#ps5-settings).
+
+## PS5 settings
+
+Hold **L3 and R3** together in the game, or press **OPTIONS** on the start screen. This menu belongs to the app, so it opens over the game instead of being a tab in the game's own settings.
+
+<div align="center"><img src="docs/images/ps5-settings.png" alt="The PS5 settings menu" width="70%"></div>
+
+| Setting | What it does |
+| --- | --- |
+| **Picture preset** | FPS, Performance or Quality, from the next start. It replaces your video settings |
+| **Restart the game** | Starts it again and joins the same server |
+| **Change server** | Goes back to the server list |
+| **FPS counter** | Shows or hides the counter |
+| **Send anonymous logs** | On by default. See [TELEMETRY.md](TELEMETRY.md) |
+| **Notifications** | Messages from the maintainer |
+| **Updates** | Shows whether there is a newer version |
 
 ## Help
 
@@ -100,6 +117,7 @@ Measured in the Hideout, with a 120 Hz TV. All three start in fullscreen. Change
 
 ## Privacy
 
+- **Anonymous logs are on by default** and help to fix problems. [TELEMETRY.md](TELEMETRY.md) lists everything they hold and how to turn them off.
 - The Steam sign-in is used once for the download. It isn't saved, and the app removes itself from your Steam devices afterwards.
 - Your Pirate Radio sign-in is saved only on your PS5. **Sign out** on the server list removes it.
 
@@ -127,7 +145,9 @@ The finished app is in `app/out/PPSA94050`.
 | Path | What it is |
 | --- | --- |
 | `app/signin/` | The start screen: Steam download, import page, sign-in, server list, picture choice |
-| `app/layer/` | Frame pacing and the frame counter |
+| `app/layer/` | Frame pacing, the frame counter, and showing the menu over the game |
+| `app/port/` | The PS5 settings menu and the anonymous logs, with the filter for what they may hold |
+| `app/portkit/` | The parts of ps5-port-kit they are made with |
 | `app/title/` | The app's profile, icon and art |
 | `app/build-title.sh`, `app/build-app.py` | Build the program, then the app folder |
 | `app/first-launch.py` | Resets a PS5 to a first launch. **Deletes the game from it** |

@@ -1,3 +1,5 @@
+#include "koc_picture.h"
+#include "koc_port.h"
 #include "koc_ps5.h"
 #include "koc_gnutls.h"
 #include "koc_game.h"
@@ -298,7 +300,13 @@ static uint32_t buttons(const PwPadPs5 *pad)
     uint32_t held = pad->core.previous_buttons;
     int x = pad->left_stick.x - 128, y = pad->left_stick.y - 128, ax = x < 0 ? -x : x, ay = y < 0 ? -y : y;
     if (ax > 70 || ay > 70) held |= ax > ay ? (x < 0 ? KOC_LEFT : KOC_RIGHT) : (y < 0 ? KOC_UP : KOC_DOWN);
-    return held & (KOC_UP | KOC_DOWN | KOC_LEFT | KOC_RIGHT | KOC_CROSS | KOC_CIRCLE | KOC_SQUARE | KOC_TRIANGLE);
+    return held & (KOC_UP | KOC_DOWN | KOC_LEFT | KOC_RIGHT | KOC_CROSS | KOC_CIRCLE | KOC_SQUARE | KOC_TRIANGLE | KOC_OPTIONS);
+}
+
+static void picture_from_menu(const char *folder)
+{
+    const int picture = koc_port_picture_take(folder);
+    if (picture >= 0) say("picture preset=%d status=%d", picture, koc_picture_set(folder, (KocPicture)picture));
 }
 
 int koc_start_screen(const KocStart *asked)
@@ -315,8 +323,11 @@ int koc_start_screen(const KocStart *asked)
     char path[256], game[KOC_FOLDER];
     int video_status, pad_status, osk_status = PW_ERR_STATE, running = 0, keyboard = 0, muted = 1, again, private;
     uint64_t pad_again = 0;
+    uint32_t held_before = 0;
 
     start = asked;
+    koc_port_start_screen(asked->folder);
+    picture_from_menu(asked->folder);
     place(path, sizeof(path), asked->folder, "koc-start"); (void)unlink(path);
     place(path, sizeof(path), asked->folder, "koc-again"); again = !unlink(path);
     place(path, sizeof(path), asked->folder, "koc-private"); private = !access(path, F_OK);
@@ -339,6 +350,9 @@ int koc_start_screen(const KocStart *asked)
         uint64_t now = now_ms();
         uint32_t held = 0;
         KocRequest *request;
+        const uint32_t *menu = NULL;
+        uint32_t menu_width = 0, menu_height = 0;
+        int changed = 0;
 
         if (asked->tick) asked->tick();
         if (pad_status != PW_OK && now >= pad_again) {
@@ -350,7 +364,16 @@ int koc_start_screen(const KocStart *asked)
         /* What was pressed for the keyboard, or before this screen, isn't meant for it: wait until all is let go. */
         if (keyboard || (pad_status == PW_OK && pad.intercepted)) muted = 1;
         else if (!held) muted = 0;
-        koc_ui_pad(&ui, muted ? 0 : held, now);
+        if (!muted && (held & ~held_before & KOC_OPTIONS) && !keyboard && !running) koc_port_open();
+        held_before = held;
+        {
+            /* The app's settings, over the screen; the stick is in held already. */
+            const KocPortPad menu_pad = { muted ? 0 : held, 128, 128 };
+            if (koc_port_tick(&menu_pad, now)) { held = 0; koc_ui_pad(&ui, 0, now); }
+            else koc_ui_pad(&ui, muted ? 0 : held & ~(uint32_t)KOC_OPTIONS, now);
+            menu = koc_port_panel(&menu_width, &menu_height, &changed);
+            if (changed) ui.dirty = 1;
+        }
 
         if (koc_ui_keyboard(&ui) && !keyboard) {
             if (osk_status == PW_OK && pw_osk_ps5_show(&osk, koc_ui_keyboard(&ui)) == PW_OK) keyboard = 1;
@@ -369,15 +392,18 @@ int koc_start_screen(const KocStart *asked)
 
         if (ui.start[0] && leave(asked->folder, ui.start)) { say("start options not kept errno=%d", errno); koc_ui_not_kept(&ui); }
         if (ui.dirty) {
+            const uint32_t left = (KOC_WIDTH - menu_width) / 2, top = (KOC_HEIGHT - menu_height) / 2;
             const PwPresentView view = { (const uint8_t *)pixels, KOC_WIDTH, KOC_HEIGHT, KOC_WIDTH * 4, (uint32_t)bytes };
             int status;
             koc_ui_draw(&ui, pixels, scenery);
+            for (uint32_t y = 0; menu && y < menu_height; y++) memcpy(pixels + (top + y) * KOC_WIDTH + left, menu + y * menu_width, menu_width * 4);
             if ((status = pw_videoout_ps5_present(&video, &view)) != PW_OK) say("present=%s", pw_result_name(status));
         }
         if (ui.start[0]) break;
         usleep(TICK_US);
     }
     for (int i = 0; i < 100 && koc_steam_busy(); i++) usleep(100000);
+    picture_from_menu(asked->folder);
     say("done private=%d", ui.screen == KOC_SCREEN_PRIVATE);
     if (ui.screen == KOC_SCREEN_PRIVATE) mark(asked->folder, "koc-private");
     else { place(path, sizeof(path), asked->folder, "koc-private"); (void)unlink(path); }

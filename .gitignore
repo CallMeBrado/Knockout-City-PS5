@@ -4,6 +4,7 @@
 !/.gitignore
 !/.gitattributes
 !/README.md
+!/TELEMETRY.md
 !/Knockout City PS5.cmd
 !/koc_ps5.py
 !/work/
@@ -35,6 +36,9 @@
 !/app/layer/test/*.py
 !/app/layer/test/*.sh
 !/app/signin/
+!/app/port/
+!/app/portkit/
+!/app/title/THIRD_PARTY-knockout-city.md
 !/app/steam/
 # Never, wherever they are.
 __pycache__/

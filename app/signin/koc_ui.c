@@ -862,6 +862,9 @@ void koc_ui_draw(KocUi *ui, uint32_t *pixels, uint32_t *scenery)
     const char *more = ui->screen == KOC_SCREEN_IMPORT ? ui->import.message : ui->screen == KOC_SCREEN_STEAM && ui->steam.phase == KOC_STEAM_LOADING ? ui->steam.message : "";
     if (ui->note[0]) write_at(&koc_small, MARGIN, 884, ui->bad ? WARNING : SOFT, ui->note);
     else if (more[0]) write_at(&koc_small, MARGIN, 884, WARNING, more);
+    write_at(&koc_small, KOC_WIDTH - MARGIN - width(&koc_small, "OPTIONS  PS5 settings"), 974, SOFT, "OPTIONS  PS5 settings");
+    if (ui->screen == KOC_SCREEN_PICTURE)
+        write_at(&koc_small, MARGIN, 924, SOFT, "Anonymous logs help to fix problems. No names or sign-ins are in them. Press OPTIONS to turn them off.");
     switch (ui->screen) {
     case KOC_SCREEN_GET: hint(x, KOC_CROSS, "Select"); break;
     case KOC_SCREEN_DRIVE: x = hint(x, KOC_CROSS, "Use this drive"); hint(x, KOC_CIRCLE, "Back"); break;

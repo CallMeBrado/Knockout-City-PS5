@@ -133,15 +133,71 @@ change('        int words = pw_wine_launch_split(game->app.arguments, argument_w
        '        int words = pw_wine_launch_split(arguments, argument_words,')
 change('PS5LOG_LOG("PW_WINE64 arguments refused: %s", game->app.arguments);', 'PS5LOG_LOG("PW_WINE64 arguments refused");')
 change('PS5LOG_LOG("PW_WINE64 arguments words=%d line=%s", words, game->app.arguments);', 'PS5LOG_LOG("PW_WINE64 arguments words=%d from=%s", words, arguments == koc_line ? "start" : "profile");')
+# The app's own settings over the game, and its anonymous reports (port/, portkit/, TELEMETRY.md).
+change('#include "../koc/koc_splash.h"\n', '#include "../koc/koc_splash.h"\n#include "../koc/koc_port.h"\n')
+change('#define PS5LOG_LOG(...) pw_diagnostics_log(__VA_ARGS__)\n', """#define PS5LOG_LOG(...) koc_log_line(__VA_ARGS__)
+#include <stdarg.h>
+#include <stdio.h>
+#include "../koc/koc_port.h"
+__attribute__((format(printf, 1, 2))) static void koc_log_line(const char *format, ...)
+{
+    char line[PS5LOG_MAX_LINE];
+    va_list arguments;
+    va_start(arguments, format); (void)vsnprintf(line, sizeof(line), format, arguments); va_end(arguments);
+    pw_diagnostics_log("%s", line);
+    koc_port_line(line);
+}
+""")
+change('/* Wine ends the process with exit()', """/* The player asked the menu to start over: to the same server, or to the start screen. */
+static void koc_over(void)
+{
+    const int again = koc_port_again();
+    koc_port_end(again || (koc_restarting && now_ns() - koc_restarting < 30000000000ull));
+    if (!again) return;
+    if (again == KOC_AGAIN_SERVER) koc_start_again(library_root);
+    koc_back = 1;
+    restart_title(NULL, launch.cycle, "player");
+    koc_back = 0;
+}
+
+/* Wine ends the process with exit()""")
+change('    PS5LOG_LOG("PW_WINE64 exit sink_calls=%lu", sink_calls);\n', '    PS5LOG_LOG("PW_WINE64 exit sink_calls=%lu", sink_calls);\n    koc_over();\n')
+change('            restart_title(NULL, launch.cycle + 1u, "close-timeout");\n', '            koc_over();\n            restart_title(NULL, launch.cycle + 1u, "close-timeout");\n')
+change('    status = pw_wine_start_load(&start, &config, &ops);\n', '    if (!PW_WINE64_SCRIPT) koc_port_begin(library_root);\n    status = pw_wine_start_load(&start, &config, &ops);\n')
+change('        if (!close_requested &&\n            (combo_ticks', '        if (!close_requested &&\n            (koc_port_again() || combo_ticks')
+change('combo_ticks ? "combo" : "deadline"', 'koc_port_again() ? "menu" : combo_ticks ? "combo" : "deadline"')
+# While the menu is open, and until its buttons are let go, the game sees a controller nobody touches.
+change("""        /* XInput controller 0: the DualSense, and in a script build the
+""", """        if (pad_read && !PW_WINE64_SCRIPT) {
+            const KocPortPad koc_pad = { pad.intercepted ? 0 : pad.core.previous_buttons, pad.left_stick.x, pad.left_stick.y };
+            if (koc_port_tick(&koc_pad, now / 1000000ull)) {
+                game_pad = pad;
+                game_pad.core.previous_buttons = game_pad.core.pressed_edges = game_pad.core.released_edges = 0;
+                game_pad.left_stick.x = game_pad.left_stick.y = 0x80;
+                game_pad.right_stick.x = game_pad.right_stick.y = 0x80;
+                game_pad.l2 = game_pad.r2 = 0;
+                seen = &game_pad;
+                direct = 0;
+            }
+        }
+        /* XInput controller 0: the DualSense, and in a script build the
+""")
 open(p, 'w').write(s)
 p = 'tools/build_native_local.sh'; s = open(p).read()
-change('    wine/ps5/pw_wine_prx.c\n)', '    wine/ps5/pw_wine_prx.c\n    koc/koc_ps5.c koc/koc_ui.c koc/koc_api.c koc/koc_net.c koc/koc_qr_make.c\n    koc/koc_game.c koc/koc_picture.c koc/koc_import.c koc/koc_steam.c koc/koc_unpack.c koc/koc_inflate.c koc/koc_splash.c\n    koc/zlib_inflate.c koc/zlib_inftrees.c koc/zlib_inffast.c koc/zlib_adler32.c\n)')
+change('    wine/ps5/pw_wine_prx.c\n)', '    wine/ps5/pw_wine_prx.c\n    koc/koc_ps5.c koc/koc_ui.c koc/koc_api.c koc/koc_net.c koc/koc_qr_make.c\n    koc/koc_game.c koc/koc_picture.c koc/koc_import.c koc/koc_steam.c koc/koc_unpack.c koc/koc_inflate.c koc/koc_splash.c\n    koc/koc_port.c koc/koc_scrub.c koc/koc_kit_telemetry.c koc/koc_kit_ui.c koc/koc_kit_settings.c koc/koc_kit_jpeg.c\n    koc/zlib_inflate.c koc/zlib_inftrees.c koc/zlib_inffast.c koc/zlib_adler32.c\n)')
+change('        -I"$root/native/ps5log"', '        -I"$root/koc" -I"$root/native/ps5log"')
 # Several at a time.
 change('    "${cc[@]}" -std=c11 "${common[@]}" -c "$root/$source" -o "$object"\n', '    [ "$(jobs -rp | wc -l)" -lt 10 ] || wait -n\n    "${cc[@]}" -std=c11 "${common[@]}" -c "$root/$source" -o "$object" & compiling+=($!)\n')
 change('    objects+=("$object")\ndone\n', '    objects+=("$object")\ndone\nfor one in "${compiling[@]}"; do wait "$one"; done\n')
 open(p, 'w').write(s)
 PY
-rm -rf koc; mkdir koc; cp "$APP"/signin/*.c "$APP"/signin/*.h koc/; rm -f koc/make-font.c koc/koc_gnutls.h
+rm -rf koc; mkdir koc; cp "$APP"/signin/*.c "$APP"/signin/*.h "$APP"/port/*.c "$APP"/port/*.h koc/; cp -r "$APP/portkit" koc/portkit; cp -r "$APP/portkit/ps5kit" koc/ps5kit
+# No live pictures from an online game: room for tiny ones instead of 8 MB.
+sed -i 's/LIVE_MAX_W = 1280, LIVE_MAX_H = 720/LIVE_MAX_W = 32, LIVE_MAX_H = 18/' koc/portkit/telemetry.c; grep -q 'LIVE_MAX_W = 32' koc/portkit/telemetry.c
+for one in telemetry ui settings jpeg_encode; do
+    { printf '#pragma clang diagnostic ignored "-Weverything"\n'; [ $one != telemetry ] || printf '#include "kit-net.h"\n'; printf '#include "portkit/%s.c"\n' $one; } > koc/koc_kit_${one%_encode}.c
+done
+ rm -f koc/make-font.c koc/koc_gnutls.h
 mkdir koc/third_party; cp -r "$APP"/signin/third_party/{lzma,zstd,zlib} koc/third_party/
 for one in inflate inftrees inffast adler32; do
     printf '#define Z_SOLO\n#define NO_GZIP\n#define HAVE_MEMCPY\n#include <string.h>\n#pragma clang diagnostic ignored "-Weverything"\n#include "third_party/zlib/%s.c"\n' $one > koc/zlib_$one.c

@@ -5,6 +5,7 @@ set -e
 B=$T/layer; rm -rf $B; mkdir -p $B/inc "$APP/out/layer"; cd $B
 ln -s /usr/include/vulkan inc/vulkan; [ -d /usr/include/vk_video ] && ln -s /usr/include/vk_video inc/vk_video
 tr -d '\r' < "$APP/layer/vulkan-1.c" > layer.c
+tr -d '\r' < "$APP/port/koc_overlay.h" > inc/koc_overlay.h
 python3 -I - "$APP/release/PPSA99995/win/wine/lib/wine/x86_64-windows/vulkan-1.dll" layer.c <<'EOP'
 import re, struct, sys
 b = open(sys.argv[1], "rb").read(); source = open(sys.argv[2]).read()
