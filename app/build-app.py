@@ -2,9 +2,9 @@
 """Puts the app together in out/PPSA94050: prospero-win's release, our own title (build-title.sh), and a Windows
 folder and profile for Knockout City. No game files go in.
 
-  python build-app.py [--username NAME] [--backend IP:PORT]
+  python build-app.py [--title FOLDER_IN_OUT]
 """
-import argparse, re, shutil
+import argparse, re, shutil, subprocess, sys
 from pathlib import Path
 
 A = Path(__file__).resolve().parent
@@ -14,17 +14,21 @@ SDT = A / "reference-sdt" / "prefix"     # Sonic Dream Team for PS5 (LGPL-2.1): 
 DXVK = A / "downloads" / "dxvk" / "dxvk-2.6.2" / "x64"
 PE = RELEASE / "win" / "wine" / "lib" / "wine" / "x86_64-windows"
 parser = argparse.ArgumentParser()
-parser.add_argument("--username", default="Player1")
-parser.add_argument("--backend", default="172.30.0.106:23600")
+parser.add_argument("--title", default="title")
 args = parser.parse_args()
-assert re.fullmatch(r"[A-Za-z0-9_-]{3,64}", args.username) and re.fullmatch(r"[\d.]+:\d+", args.backend)
 
 shutil.rmtree(OUT, ignore_errors=True)
 # The game is 64-bit and draws with Vulkan: no 32-bit Wine and no OpenGL driver.
 shutil.copytree(RELEASE, OUT, ignore=lambda d, names: [n for n in names if n in ("i386-windows", "mesa-zink")])
-title = A / "out" / "title"
-for name in ("eboot.bin", "lapy.elf", "sce_sys/param.json", "sce_sys/icon0.png"):
+title = A / "out" / args.title
+for name in ("eboot.bin", "lapy.elf", "sce_sys/param.json"):
     shutil.copy(title / name, OUT / name)
+# The icon, and the picture the PS5 fades in while the app starts.
+art = A / "out" / "art"
+subprocess.run([sys.executable, str(A / "title" / "make-art.py"), str(art)], check=True)
+shutil.copy(art / "icon0.png", OUT / "sce_sys" / "icon0.png")
+for name in ("pic0.dds", "pic1.dds"):
+    shutil.copy(art / "pic0.dds", OUT / "sce_sys" / name)
 (OUT / "mesa-zink-manifest.json").unlink()
 shutil.copytree(A / "reference-sdt" / "LICENSES" / "dxvk", OUT / "LICENSES" / "dxvk")
 
@@ -83,8 +87,9 @@ for folder in ("AppData/Local/Temp", "AppData/LocalLow", "AppData/Roaming", "Des
     (prefix / "drive_c" / "users" / "prospero" / folder).mkdir(parents=True)
 (prefix / "drive_c" / "ProgramData").mkdir()
 
+shutil.copy(art / "splash.qoi", resources / "splash.qoi")
 (resources / "profiles").mkdir()
-line = f"-username={args.username} -backend={args.backend} -lang=en -log_level=info"
+line = "-username=Player1 -lang=en -log_level=info"      # no server: the start screen asks
 profile = (A / "title" / f"{GAME}.profile").read_text(encoding="utf-8").replace("@ARGUMENTS@", line)
 (resources / "profiles" / f"{GAME}.profile").write_text(profile, encoding="utf-8", newline="\n")
 (resources / "profiles" / "profiles.lst").write_text(f"{GAME}.profile\n", newline="\n")
@@ -99,7 +104,7 @@ wine.write_bytes(data.replace(was, was[:6] + (120).to_bytes(4, "little")))
 # It reads them from /app0/sce_sys/param.json, which is gone once the title has left its sandbox (it runs elevated),
 # so this copy of the driver reads a file under /data instead. A driver from source needs only PS5_VIDEOOUT_PARAM_JSON.
 driver = OUT / "win" / "wine" / "lib" / "wine" / "x86_64-unix" / "libvulkan.prx"
-was, now = b"/app0/sce_sys/param.json\0", b"/data/PPSA94050/hz.json\0"
+was, now = b"/app0/sce_sys/param.json\0", b"/data/PPSA94050/hz.json\0"     # the app makes that file (signin/koc_ps5.c)
 data = driver.read_bytes()
 assert data.count(was) == 1 and len(now) <= len(was)
 driver.write_bytes(data.replace(was, now.ljust(len(was), b"\0")))

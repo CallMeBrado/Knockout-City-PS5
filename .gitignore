@@ -19,6 +19,8 @@
 !/app/title/
 /app/title/*
 !/app/title/knockout-city.profile
+!/app/title/make-art.py
+!/app/title/art/
 !/app/layer/
 /app/layer/*
 !/app/layer/*.c

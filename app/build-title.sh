@@ -66,7 +66,35 @@ change('        const PwPadPs5 *seen = &pad;\n', '        const PwPadPs5 *seen =
 change('            seen = &game_pad;\n', '            seen = &game_pad;\n            direct = direct && !neutral && held == pad.core.previous_buttons;\n')
 change('if (!presented) usleep(PW_WINE64_TICK_US);', 'if (!presented) koc_wait_tick(&pad, direct, set_pad, PW_WINE64_TICK_US);')
 # The start screen (signin/): sign in and pick a server, before the game's own process.
-change('#include "../include/prospero_win.h"\n', '#include "../include/prospero_win.h"\n#include "../koc/koc_ps5.h"\n')
+change('#include "../include/prospero_win.h"\n', '#include "../include/prospero_win.h"\n#include "../koc/koc_game.h"\n#include "../koc/koc_ps5.h"\n#include "../koc/koc_splash.h"\n')
+# The game is on whichever drive the player picked: both processes look, and put its place into the profile.
+change('/* ---- library ---', """static void koc_place(void)
+{
+    for (uint32_t i = 0; i < library.count; i++) {
+        PwAppProfile *app = &library.entries[i].profile.app;
+        if (library.entries[i].status == PW_OK && !strcmp(app->id, fixed_profile) && !PW_WINE64_SCRIPT)
+            PS5LOG_LOG("PW_WINE64 start game found=%d at=%s", koc_game_apply(app->executable, sizeof(app->executable), app->working_directory,
+                       sizeof(app->working_directory)), app->working_directory);
+    }
+}
+
+/* ---- library ---""")
+change('    status = pw_wine_library_load(&library, library_root);\n', '    koc_start_display();\n    status = pw_wine_library_load(&library, library_root);\n    koc_place();\n')
+# While the game loads: its picture, fading in, instead of a ring on black.
+change('    if (!loading->pixels) {\n        void *pixels', """    {
+        static uint64_t koc_from;
+        if (!koc_from) koc_from = now;
+        const uint64_t koc_ms = (now - koc_from) / 1000000ull;
+        const uint32_t *art = koc_splash(library_root, koc_ms, (uint32_t)(koc_ms / PW_WINE64_SPINNER_STEP_MS));
+        if (art) {
+            loading->step++;
+            loading->next_ns = now + (koc_ms < KOC_SPLASH_FADE_MS ? 33 : PW_WINE64_SPINNER_STEP_MS) * 1000000ull;
+            *frame = (PwPresentFrame){ (const uint8_t *)art, KOC_SPLASH_WIDTH, KOC_SPLASH_HEIGHT, KOC_SPLASH_WIDTH * 4, PW_PRESENT_BGRX8 };
+            return frame;
+        }
+    }
+    if (!loading->pixels) {
+        void *pixels""")
 change('/* ---- early fault report', """/* Knockout City: sign in to Pirate Radio and pick a server, or a private one. Test builds go straight to the game. */
 static void koc_log(const char *line) { PS5LOG_LOG("PW_WINE64 start %s", line); }
 static void koc_tick(void) { pw_diagnostics_tick(now_ns()); }
@@ -75,7 +103,7 @@ static void koc_first(const char *id)
     const PwGameProfile *game = pw_wine_library_find(&library, id);
     const KocStart first = { library_root, { "/app0" PW_WINE64_RUNTIME, PW_SANDBOX_APP0 PW_WINE64_RUNTIME },
                              game ? game->app.arguments : "", koc_log, koc_tick };
-    if (!PW_WINE64_SCRIPT) (void)koc_start_screen(&first);
+    if (!PW_WINE64_SCRIPT) { (void)koc_start_screen(&first); koc_place(); }
 }
 
 /* ---- early fault report""")
@@ -91,16 +119,29 @@ change('PS5LOG_LOG("PW_WINE64 arguments refused: %s", game->app.arguments);', 'P
 change('PS5LOG_LOG("PW_WINE64 arguments words=%d line=%s", words, game->app.arguments);', 'PS5LOG_LOG("PW_WINE64 arguments words=%d from=%s", words, arguments == koc_line ? "start" : "profile");')
 open(p, 'w').write(s)
 p = 'tools/build_native_local.sh'; s = open(p).read()
-change('    wine/ps5/pw_wine_prx.c\n)', '    wine/ps5/pw_wine_prx.c\n    koc/koc_ps5.c koc/koc_ui.c koc/koc_api.c koc/koc_net.c\n)')
+change('    wine/ps5/pw_wine_prx.c\n)', '    wine/ps5/pw_wine_prx.c\n    koc/koc_ps5.c koc/koc_ui.c koc/koc_api.c koc/koc_net.c koc/koc_qr_make.c\n    koc/koc_game.c koc/koc_import.c koc/koc_steam.c koc/koc_unpack.c koc/koc_inflate.c koc/koc_splash.c\n    koc/zlib_inflate.c koc/zlib_inftrees.c koc/zlib_inffast.c koc/zlib_adler32.c\n)')
+# Several at a time.
+change('    "${cc[@]}" -std=c11 "${common[@]}" -c "$root/$source" -o "$object"\n', '    [ "$(jobs -rp | wc -l)" -lt 10 ] || wait -n\n    "${cc[@]}" -std=c11 "${common[@]}" -c "$root/$source" -o "$object" & compiling+=($!)\n')
+change('    objects+=("$object")\ndone\n', '    objects+=("$object")\ndone\nfor one in "${compiling[@]}"; do wait "$one"; done\n')
 open(p, 'w').write(s)
 PY
 rm -rf koc; mkdir koc; cp "$APP"/signin/*.c "$APP"/signin/*.h koc/; rm -f koc/make-font.c koc/koc_gnutls.h
+mkdir koc/third_party; cp -r "$APP"/signin/third_party/{lzma,zstd,zlib} koc/third_party/
+for one in inflate inftrees inffast adler32; do
+    printf '#define Z_SOLO\n#define NO_GZIP\n#define HAVE_MEMCPY\n#include <string.h>\n#pragma clang diagnostic ignored "-Weverything"\n#include "third_party/zlib/%s.c"\n' $one > koc/zlib_$one.c
+done
+python3 "$APP/signin/make-page.py" "$APP/signin/page.html" koc/koc_page.h
 G=$APP/release/PPSA99995/win/wine/lib/wine/x86_64-unix/libgnutls.prx
 python3 "$APP/signin/make-gnutls.py" "$G" koc/koc_net.c koc/koc_gnutls.h
 export PS5_NATIVE_FOUNDATION=$F PW_FOUNDATION_READY=1 PS5LOG_DEV_CONF=/nonexistent
 export PW_TITLE_ID=$TITLE PW_TITLE_NAME="Knockout City" PW_FIXED_PROFILE=knockout-city \
        PW_DATA_ROOT=/data/homebrew/$TITLE/resources PW_LAPY_RELEASE=local PW_LAPY_LOCAL=$H
 bash tools/build_native_local.sh
+# A call the console gives no app would crash it (docs/WINE_PS5_BUILD.md, "Imports a title does not get").
+NEEDED=$(for o in build/native/obj/koc_*.o; do nm --undefined-only "$o"; done | awk '{print $2}' | sort -u)
+for bad in statvfs fstatvfs statfs fstatfs fchdir openat fstatat link symlink readlink ptrace umask setjmp longjmp; do
+    ! grep -qx "$bad" <<<"$NEEDED" || { echo "the start screen uses $bad, which an app doesn't have"; exit 1; }
+done
 rm tools/build_native_local.sh
 O="$APP/out/${KOC_OUT:-title}"; rm -rf "$O"; mkdir -p "$O/sce_sys"
 cp dist/$TITLE/eboot.bin dist/$TITLE/lapy.elf "$O/"; cp dist/$TITLE/sce_sys/* "$O/sce_sys/"; cp "$H/lapy-manifest.json" "$O/"

@@ -15,6 +15,8 @@ typedef struct {
  * process. 0 when the game should start with the profile's own: the screen could not be shown, or the folder
  * holds "koc-skip" (one start only; play.py writes it). */
 int koc_start_screen(const KocStart *start);
+/* Lets the game have 120 Hz: once /data is there. */
+void koc_start_display(void);
 /* In the game's process: takes those start options, once. 0 when there are none. */
 int koc_start_take(const char *folder, char *line, size_t size);
 #endif

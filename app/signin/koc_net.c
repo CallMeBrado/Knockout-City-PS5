@@ -9,7 +9,7 @@ typedef struct { unsigned char *data; unsigned int size; } Datum;
 typedef void *Session;
 typedef void *Credentials;
 enum { TLS_CLIENT = 1 << 1, TLS_NO_SIGNAL = 1 << 6, TLS_CERTIFICATE = 1, TLS_PEM = 1, TLS_NAME_DNS = 1,
-       TLS_AGAIN = -28, TLS_INTERRUPTED = -52, TLS_PREMATURE_END = -110, WAIT_MS = 12000, ANSWER_MAX = 256 * 1024 };
+       TLS_AGAIN = -28, TLS_INTERRUPTED = -52, TLS_PREMATURE_END = -110, WAIT_MS = 12000, SLICE_MS = 250, ANSWER_MAX = 256 * 1024 };
 
 /* The title's heap is small, and only one request runs at a time. */
 static char text[ANSWER_MAX + 1];
@@ -36,8 +36,6 @@ static struct {
     long (*recv)(Session, void *, size_t);
     int (*bye)(Session, int);
 } tls;
-
-typedef struct { int socket, timed_out; Session session; } Link;
 
 int koc_net_detail(void) { return tls.detail; }
 
@@ -68,10 +66,14 @@ int koc_net_open(KocFind find, void *context, const char *roots, size_t size)
     return 0;
 }
 
+/* Waits in short steps, so a stop doesn't have to wait for the network. */
+static int over(const KocLink *link, int waited) { return waited >= WAIT_MS || (link->stop && atomic_load(link->stop)); }
+
 static long push(void *pointer, const void *data, size_t size)
 {
-    Link *link = pointer;
-    long sent = koc_socket_write(link->socket, data, size, WAIT_MS);
+    KocLink *link = pointer;
+    long sent;
+    for (int waited = 0; (sent = koc_socket_write(link->socket, data, size, SLICE_MS)) == KOC_NET_TIMEOUT;) if (over(link, waited += SLICE_MS)) break;
     if (sent >= 0) return sent;
     link->timed_out |= sent == KOC_NET_TIMEOUT;
     tls.set_errno(link->session, 5 /* EIO */);
@@ -80,8 +82,9 @@ static long push(void *pointer, const void *data, size_t size)
 
 static long pull(void *pointer, void *data, size_t size)
 {
-    Link *link = pointer;
-    long got = koc_socket_read(link->socket, data, size, WAIT_MS);
+    KocLink *link = pointer;
+    long got;
+    for (int waited = 0; (got = koc_socket_read(link->socket, data, size, SLICE_MS)) == KOC_NET_TIMEOUT;) if (over(link, waited += SLICE_MS)) break;
     if (got >= 0) return got;
     link->timed_out |= got == KOC_NET_TIMEOUT;
     tls.set_errno(link->session, 5);
@@ -89,6 +92,61 @@ static long pull(void *pointer, void *data, size_t size)
 }
 
 static int again(long result) { return result == TLS_AGAIN || result == TLS_INTERRUPTED; }
+
+void koc_link_close(KocLink *link)
+{
+    if (link->session) tls.deinit(link->session);
+    if (link->socket >= 0) koc_socket_close(link->socket);
+    link->session = NULL; link->socket = -1;
+}
+
+int koc_link_open(KocLink *link, const char *host, int port, const atomic_int *stop)
+{
+    unsigned int wrong = 0;
+    int result = KOC_NET_SETUP, got;
+
+    memset(link, 0, sizeof(*link)); link->socket = -1; link->stop = stop;
+    if (!tls.ready) return KOC_NET_SETUP;
+    if ((link->socket = koc_socket_open(host, port, WAIT_MS)) < 0) { got = link->socket; link->socket = -1; return got; }
+    if ((got = tls.init(&link->session, TLS_CLIENT | TLS_NO_SIGNAL)) < 0) { link->session = NULL; goto end; }
+    if ((got = tls.priority(link->session, "NORMAL:-VERS-ALL:+VERS-TLS1.3:+VERS-TLS1.2", NULL)) < 0 ||
+        (got = tls.credentials_set(link->session, TLS_CERTIFICATE, tls.credentials)) < 0 ||
+        (got = tls.server_name(link->session, TLS_NAME_DNS, host, strlen(host))) < 0) goto end;
+    tls.set_ptr(link->session, link); tls.set_push(link->session, push); tls.set_pull(link->session, pull);
+    result = KOC_NET_CONNECT;
+    do got = tls.handshake(link->session); while (got < 0 && !link->timed_out && !tls.fatal(got));
+    if (got < 0) { if (link->timed_out) result = KOC_NET_TIMEOUT; goto end; }
+    /* Who is there? Only now does anything of the player's go out. */
+    if ((got = tls.verify(link->session, host, &wrong)) < 0 || wrong) { if (wrong) got = (int)wrong; result = KOC_NET_UNTRUSTED; goto end; }
+    tls.detail = 0;
+    return 0;
+end:
+    tls.detail = got;
+    koc_link_close(link);
+    return result;
+}
+
+long koc_link_read(KocLink *link, void *data, size_t size)
+{
+    for (;;) {
+        long got = tls.recv(link->session, data, size);
+        if (got >= 0) return got;
+        if (got == TLS_PREMATURE_END) return 0;         /* whoever reads knows whether it is whole */
+        if (again(got) && !link->timed_out) continue;
+        tls.detail = (int)got;
+        return link->timed_out ? KOC_NET_TIMEOUT : KOC_NET_CONNECT;
+    }
+}
+
+int koc_link_write(KocLink *link, const void *data, size_t size)
+{
+    for (const char *at = data; size;) {
+        long sent = tls.send(link->session, at, size);
+        if (sent > 0) { at += sent; size -= (size_t)sent; }
+        else if (!again(sent) || link->timed_out) { tls.detail = (int)sent; return link->timed_out ? KOC_NET_TIMEOUT : KOC_NET_CONNECT; }
+    }
+    return 0;
+}
 
 /* Case-blind search for "name:" among the header lines; the value, or NULL. */
 static const char *header(const char *head, const char *name)
@@ -142,53 +200,35 @@ static int answer(char *raw, size_t size, char *out, size_t capacity)
 
 int koc_net_request(const char *host, const char *path, const char *body, char *out, size_t capacity)
 {
-    Link link = { -1, 0, NULL };
-    size_t length, done = 0;
-    unsigned int wrong = 0;
-    int result = KOC_NET_CONNECT;
+    KocLink link;
+    size_t length, done;
+    int result;
     long got;
 
     if (!capacity) return KOC_NET_ANSWER;
     out[0] = 0;
-    if (!tls.ready) return KOC_NET_SETUP;
-    if ((link.socket = koc_socket_open(host, 443, WAIT_MS)) < 0) return link.socket;
-    if ((tls.detail = tls.init(&link.session, TLS_CLIENT | TLS_NO_SIGNAL)) < 0) { result = KOC_NET_SETUP; goto end; }
-    if ((tls.detail = tls.priority(link.session, "NORMAL:-VERS-ALL:+VERS-TLS1.3:+VERS-TLS1.2", NULL)) < 0 ||
-        (tls.detail = tls.credentials_set(link.session, TLS_CERTIFICATE, tls.credentials)) < 0 ||
-        (tls.detail = tls.server_name(link.session, TLS_NAME_DNS, host, strlen(host))) < 0) { result = KOC_NET_SETUP; goto end; }
-    tls.set_ptr(link.session, &link); tls.set_push(link.session, push); tls.set_pull(link.session, pull);
-    do tls.detail = tls.handshake(link.session); while (tls.detail < 0 && !link.timed_out && !tls.fatal(tls.detail));
-    if (tls.detail < 0) goto end;
-    /* Who is there? Only now does anything of the player's go out. */
-    if ((tls.detail = tls.verify(link.session, host, &wrong)) < 0 || wrong) { if (wrong) tls.detail = (int)wrong; result = KOC_NET_UNTRUSTED; goto end; }
-
+    if ((result = koc_link_open(&link, host, 443, NULL))) return result;
     length = (size_t)snprintf(text, ANSWER_MAX, "%s %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: knockout-city-ps5/1.0\r\nAccept: application/json\r\n"
                               "Accept-Encoding: identity\r\nConnection: close\r\n", body ? "POST" : "GET", path, host);
     if (length < ANSWER_MAX)
         length += (size_t)(body ? snprintf(text + length, ANSWER_MAX - length, "Content-Type: application/json\r\nContent-Length: %zu\r\n\r\n%s", strlen(body), body)
                                 : snprintf(text + length, ANSWER_MAX - length, "\r\n"));
-    if (length >= ANSWER_MAX) { result = KOC_NET_ANSWER; goto end; }
-    while (done < length) {
-        got = tls.send(link.session, text + done, length - done);
-        if (got > 0) done += (size_t)got;
-        else if (!again(got) || link.timed_out) { tls.detail = (int)got; goto end; }
-    }
+    result = KOC_NET_ANSWER;
+    if (length >= ANSWER_MAX) goto end;
+    if ((result = koc_link_write(&link, text, length))) goto end;
     memset(text, 0, length);                     /* it held the login */
-    for (done = 0;;) {
-        if (done == ANSWER_MAX) { result = KOC_NET_ANSWER; goto end; }
-        got = tls.recv(link.session, text + done, ANSWER_MAX - done);
-        if (got > 0) done += (size_t)got;
-        else if (!got || got == TLS_PREMATURE_END) break;       /* answer() sees whether it is whole */
-        else if (!again(got) || link.timed_out) { tls.detail = (int)got; goto end; }
+    for (done = 0;; done += (size_t)got) {
+        result = KOC_NET_ANSWER;
+        if (done == ANSWER_MAX) goto end;
+        if (!(got = koc_link_read(&link, text + done, ANSWER_MAX - done))) break;       /* answer() sees whether it is whole */
+        if (got < 0) { result = (int)got; goto end; }
     }
-    text[done] = 0; tls.detail = 0;
-    if (memchr(text, 0, done)) { result = KOC_NET_ANSWER; goto end; }
+    text[done] = 0;
+    if (memchr(text, 0, done)) goto end;
     result = answer(text, done, out, capacity);
     (void)tls.bye(link.session, 1);
 end:
-    if (link.timed_out) result = KOC_NET_TIMEOUT;
-    if (link.session) tls.deinit(link.session);
-    koc_socket_close(link.socket);
+    koc_link_close(&link);
     memset(text, 0, sizeof(text));
     return result;
 }

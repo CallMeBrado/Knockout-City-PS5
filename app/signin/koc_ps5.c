@@ -1,5 +1,6 @@
 #include "koc_ps5.h"
 #include "koc_gnutls.h"
+#include "koc_game.h"
 #include "koc_net.h"
 #include "koc_roots.h"
 #include "koc_ui.h"
@@ -20,6 +21,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -31,6 +33,7 @@ int sceNetResolverDestroy(int resolver);
 int sceNetResolverStartNtoa(int resolver, const char *name, struct in_addr *address, int timeout_us, int retries, int flags);
 int sceNetRecv(int, void *, size_t, int);
 int *sceNetErrnoLoc(void);
+int sceSystemServicePowerTick(void);
 int32_t sceKernelLoadStartModule(const char *path, size_t argc, const void *argv, uint32_t flags, const void *option, int *result);
 int sceKernelGetModuleInfo(int32_t handle, void *info);
 
@@ -44,6 +47,8 @@ __attribute__((format(printf, 1, 2))) static void say(const char *format, ...)
     va_start(list, format); vsnprintf(line, sizeof(line), format, list); va_end(list);
     start->log(line);
 }
+
+void koc_net_say(const char *line) { say("%s", line); }
 
 static uint64_t now_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000u + (uint64_t)t.tv_nsec / 1000000u; }
 
@@ -72,7 +77,7 @@ static int ready(int socket, short what, int timeout)
 int koc_socket_open(const char *host, int port, int timeout)
 {
     struct sockaddr_in to;
-    int s, status, failed = 0;
+    int s, status, failed = 0, big = 512 << 10;
     socklen_t length = sizeof(failed);
 
     memset(&to, 0, sizeof(to));
@@ -80,6 +85,7 @@ int koc_socket_open(const char *host, int port, int timeout)
     if ((status = resolve(host, &to.sin_addr)) < 0) { say("name lookup rc=0x%08x", (unsigned)status); return KOC_NET_NAME; }
     if ((s = ps5log_ps5_socket(AF_INET, SOCK_STREAM, 0)) < 0) { say("socket errno=%d", errno); return KOC_NET_CONNECT; }
     if (ps5log_ps5_fcntl(s, F_SETFL, O_NONBLOCK) < 0) say("non-blocking errno=%d", errno);
+    (void)ps5log_ps5_setsockopt(s, SOL_SOCKET, SO_RCVBUF, &big, sizeof(big));     /* the download needs it to be fast */
     if (ps5log_ps5_connect(s, (const struct sockaddr *)&to, sizeof(to)) < 0) {
         status = errno == EINPROGRESS || errno == EWOULDBLOCK ? ready(s, POLLOUT, timeout) : -1;
         if (!status && (ps5log_ps5_getsockopt(s, SOL_SOCKET, SO_ERROR, &failed, &length) < 0 || failed)) status = -1;
@@ -161,25 +167,35 @@ static int load_gnutls(const char *folder)
     return 0;
 }
 
+int koc_net_ready(void)
+{
+    static pthread_mutex_t once = PTHREAD_MUTEX_INITIALIZER;
+    static int done;
+    int status = 0;
+    pthread_mutex_lock(&once);
+    if (!done) {
+        uint64_t began = now_ms();
+        static int loaded;
+        for (int i = 0; i < 2 && !loaded; i++) if (start->runtimes[i]) loaded = !load_gnutls(start->runtimes[i]);
+        status = loaded ? koc_net_open(find, NULL, koc_roots, sizeof(koc_roots) - 1) : -1;
+        say("secure connection status=%d detail=%d ms=%u", status, koc_net_detail(), (unsigned)(now_ms() - began));
+        done = !status;                         /* the module may load the next time */
+    }
+    pthread_mutex_unlock(&once);
+    return status;
+}
+
 /* ---- requests, one at a time, on their own thread -------------------------------------------- */
 
 static atomic_int finished;
 
 static void *work(void *opaque)
 {
-    static int tried;
     static const char *const names[] = { "-", "servers", "login", "register", "key" };
     KocRequest *request = opaque;
     uint64_t began = now_ms();
 
-    if (!tried) {
-        int status = -1;
-        tried = 1;
-        for (int i = 0; i < 2 && status; i++) if (start->runtimes[i]) status = load_gnutls(start->runtimes[i]);
-        if (!status) status = koc_net_open(find, NULL, koc_roots, sizeof(koc_roots) - 1);
-        say("secure connection status=%d detail=%d ms=%u", status, koc_net_detail(), (unsigned)(now_ms() - began));
-        if (status) tried = 0;                  /* the module may load the next time */
-    }
+    (void)koc_net_ready();                      /* without it, the request itself says so */
     koc_ui_run(request);
     say("request=%s result=%d detail=%d count=%d ms=%u", names[request->ask], request->result, request->detail, request->count, (unsigned)(now_ms() - began));
     atomic_store(&finished, 1);
@@ -226,7 +242,44 @@ int koc_start_take(const char *folder, char *line, size_t size)
     line[0] = 0; return 0;
 }
 
+/* The graphics driver asks the TV for 120 Hz when this file says so (build-app.py points it here); a TV that can't
+ * stays at 60. The game's own settings then offer both. */
+void koc_start_display(void)
+{
+    static const char says[] = "{ \"attribute3\": 524352 }\n";
+    int file;
+    if (!access("/data/PPSA94050/hz.json", R_OK)) return;
+    (void)mkdir("/data/PPSA94050", 0777);
+    if ((file = open("/data/PPSA94050/hz.json", O_WRONLY | O_CREAT | O_TRUNC, 0666)) < 0) return;
+    (void)!write(file, says, sizeof(says) - 1); (void)close(file);
+}
+
 /* ---- the screen ------------------------------------------------------------------------------ */
+
+/* Runs the import or the download while its screen is up, and tells the screen how it goes. */
+static void get_game(KocUi *ui, uint64_t now)
+{
+    static KocGetting running;
+    static uint64_t looked, ticked;
+    static KocImport import; static KocSteam steam;
+    KocDrive drive, drives[KOC_DRIVES_MAX];
+    KocGetting want = koc_ui_getting(ui, &drive);
+
+    if (running != want) {
+        if (running == KOC_GET_STEAM) koc_steam_stop();
+        if (running == KOC_GET_IMPORT) koc_import_stop();
+        running = KOC_GET_NOTHING;
+        if (want == KOC_GET_DRIVES) { running = want; looked = 0; }
+        /* A download that was stopped takes a moment to end, and only one of them may write to the files. */
+        if (want == KOC_GET_STEAM && !koc_steam_start(&drive)) { running = want; say("steam onto %s", drive.mount); }
+        if (want == KOC_GET_IMPORT && !koc_steam_busy()) { running = want; say("import onto %s status=%d", drive.mount, koc_import_start(&drive)); }
+    }
+    if (running == KOC_GET_DRIVES && now >= looked) { looked = now + 1000; koc_ui_drives(ui, drives, koc_game_drives(drives)); }
+    if (running == KOC_GET_IMPORT) { koc_import_poll(&import); koc_ui_import(ui, &import); }
+    if (running == KOC_GET_STEAM) { koc_steam_poll(&steam); koc_ui_steam(ui, &steam); }
+    /* The console would go to sleep: nobody presses anything for an hour. */
+    if ((running == KOC_GET_IMPORT || running == KOC_GET_STEAM) && now >= ticked) { ticked = now + 30000; (void)sceSystemServicePowerTick(); }
+}
 
 static void keyboard_log(const char *line) { say("keyboard %s", line); }
 
@@ -250,14 +303,14 @@ int koc_start_screen(const KocStart *asked)
     const size_t bytes = (size_t)KOC_WIDTH * KOC_HEIGHT * 4;
     uint32_t *pixels, *scenery;
     PwPadPs5Ops pad_ops;
-    char path[256];
+    char path[256], game[KOC_FOLDER];
     int video_status, pad_status, osk_status = PW_ERR_STATE, running = 0, keyboard = 0, muted = 1;
     uint64_t pad_again = 0;
 
     start = asked;
     place(path, sizeof(path), asked->folder, "koc-start"); (void)unlink(path);
     place(path, sizeof(path), asked->folder, "koc-skip");
-    if (!unlink(path)) { say("skipped: the start options are the profile's"); return 0; }
+    if (!unlink(path) && koc_game_find(game)) { say("skipped: the start options are the profile's"); return 0; }
     /* The title's heap is small: the pictures get pages of their own. */
     pixels = mmap(NULL, 2 * bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
     if (pixels == MAP_FAILED) { say("no memory for the picture"); return 0; }
@@ -267,6 +320,7 @@ int koc_start_screen(const KocStart *asked)
     if (pad_status == PW_OK) pad_status = pw_pad_ps5_open(&pad, &pad_ops, map, 1);
     if (pad_status == PW_OK) osk_status = pw_osk_ps5_open(&osk, pw_osk_ps5_system_ops(keyboard_log), pad.user_id);
     koc_ui_open(&ui, asked->folder, asked->arguments);
+    if (!koc_game_find(game)) { say("the game isn't here yet"); koc_ui_need_game(&ui); }
     say("screen pad=%s keyboard=%s signed_in=%d", pw_result_name(pad_status), pw_result_name(osk_status), ui.account.name[0] != 0);
 
     for (;;) {
@@ -294,6 +348,7 @@ int koc_start_screen(const KocStart *asked)
             if (status) { keyboard = 0; koc_ui_typed(&ui, status > 0 && typed[0] ? typed : NULL); memset(typed, 0, sizeof(typed)); }
         }
 
+        get_game(&ui, now);
         if (running && atomic_load(&finished)) { running = 0; koc_ui_answer(&ui); }
         if (!running && (request = koc_ui_request(&ui))) {
             if (!run(request)) running = 1;
@@ -310,6 +365,7 @@ int koc_start_screen(const KocStart *asked)
         if (ui.start[0]) break;
         usleep(TICK_US);
     }
+    for (int i = 0; i < 100 && koc_steam_busy(); i++) usleep(100000);
     say("done private=%d", ui.screen == KOC_SCREEN_PRIVATE);
     memset(&ui, 0, sizeof(ui));
     if (osk_status == PW_OK) pw_osk_ps5_close(&osk);

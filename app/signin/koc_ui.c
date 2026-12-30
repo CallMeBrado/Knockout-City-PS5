@@ -2,6 +2,7 @@
 #include "koc_font.h"
 #include "koc_net.h"
 #include "koc_qr.h"
+#include "koc_qr_make.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -20,6 +21,100 @@ static void go(KocUi *ui, KocScreen screen)
     ui->screen = screen; ui->note[0] = 0; ui->bad = 0; ui->dirty = 1;
     if (screen == KOC_SCREEN_SIGN_IN) { memset(ui->digits, 0, sizeof(ui->digits)); ui->cell = 0; }
     if (screen == KOC_SCREEN_SERVERS) ui->renew_at = 0;
+}
+
+/* ---- getting the game */
+
+/* 23.5 GB, 812 GB, 640 MB. */
+static const char *amount(char text[16], uint64_t bytes)
+{
+    unsigned tenths = (unsigned)((bytes + 50000000u) / 100000000u);
+    if (tenths < 10) snprintf(text, 16, "%u MB", (unsigned)(bytes / 1000000u));
+    else if (tenths < 1000) snprintf(text, 16, "%u.%u GB", tenths / 10, tenths % 10);
+    else snprintf(text, 16, "%u GB", tenths / 10 % 1000000u);
+    return text;
+}
+
+void koc_ui_need_game(KocUi *ui) { go(ui, KOC_SCREEN_GET); }
+
+void koc_ui_drives(KocUi *ui, const KocDrive *drives, int count)
+{
+    char at[16] = "";
+    if (count > KOC_DRIVES_MAX) count = KOC_DRIVES_MAX;
+    if (ui->drive < ui->drive_count) memcpy(at, ui->drives[ui->drive].mount, sizeof(at));
+    if (count != ui->drive_count) ui->dirty = 1;
+    for (int i = 0; i < count && i < ui->drive_count; i++)
+        if (strcmp(drives[i].mount, ui->drives[i].mount) || drives[i].free / 100000000u != ui->drives[i].free / 100000000u || drives[i].here != ui->drives[i].here) ui->dirty = 1;
+    memcpy(ui->drives, drives, (size_t)count * sizeof(*drives)); ui->drive_count = count; ui->drive = 0;
+    for (int i = 0; i < count; i++) if (!strcmp(drives[i].mount, at)) ui->drive = i;
+}
+
+KocGetting koc_ui_getting(const KocUi *ui, KocDrive *drive)
+{
+    if (ui->screen == KOC_SCREEN_GET || ui->screen == KOC_SCREEN_DRIVE) return KOC_GET_DRIVES;
+    if ((ui->screen != KOC_SCREEN_IMPORT && ui->screen != KOC_SCREEN_STEAM) || ui->drive >= ui->drive_count) return KOC_GET_NOTHING;
+    *drive = ui->drives[ui->drive];
+    return ui->screen == KOC_SCREEN_IMPORT ? KOC_GET_IMPORT : KOC_GET_STEAM;
+}
+
+/* On to the import or the download, onto the highlighted drive. */
+static void get(KocUi *ui)
+{
+    const KocDrive *d = &ui->drives[ui->drive];
+    char line[160], free[16], need[16];
+    if (!koc_game_fits(d)) {
+        snprintf(line, sizeof(line), "There isn't enough room on %s%s. It has %s free, and the game needs %s.", strncmp(d->name, "the ", 4) ? "the " : "", d->name,
+                 amount(free, d->free), amount(need, KOC_GAME_SIZE - (d->here < KOC_GAME_SIZE ? d->here : 0)));
+        note(ui, 1, line); return;
+    }
+    memset(&ui->import, 0, sizeof(ui->import)); memset(&ui->steam, 0, sizeof(ui->steam));
+    go(ui, ui->by_hand ? KOC_SCREEN_IMPORT : KOC_SCREEN_STEAM);
+}
+
+static void picked_way(KocUi *ui)
+{
+    if (!ui->drive_count) { note(ui, 1, "The PS5's drives can't be read. Close the app and open it again."); return; }
+    /* First the one it was begun on, else the first with room. */
+    ui->drive = 0;
+    for (int i = ui->drive_count - 1; i >= 0; i--) if (koc_game_fits(&ui->drives[i])) ui->drive = i;
+    for (int i = ui->drive_count - 1; i >= 0; i--) if (koc_game_fits(&ui->drives[i]) && ui->drives[i].here) ui->drive = i;
+    if (ui->drive_count > 1) go(ui, KOC_SCREEN_DRIVE); else get(ui);
+}
+
+/* Back from the import or the download. While files are coming in, only on the second press. */
+static void leave_get(KocUi *ui, int moving, int sure)
+{
+    if (moving && !sure) { ui->sure = 1; note(ui, 1, "The game is still coming in. Press Circle again to stop. You can go on from there later."); return; }
+    go(ui, ui->drive_count > 1 ? KOC_SCREEN_DRIVE : KOC_SCREEN_GET);
+}
+
+static void have_game(KocUi *ui)
+{
+    go(ui, ui->account.name[0] ? KOC_SCREEN_SERVERS : KOC_SCREEN_SIGN_IN);
+    note(ui, 0, ui->account.name[0] ? "The game is on your PS5." : "The game is on your PS5. Sign in to play online.");
+}
+
+/* Often enough to see it move; every picture takes a moment to draw. */
+static int due(const KocUi *ui) { return ui->now - ui->shown_at >= 400; }
+
+void koc_ui_import(KocUi *ui, const KocImport *now)
+{
+    KocImport *was = &ui->import;
+    if (ui->screen != KOC_SCREEN_IMPORT) return;
+    if (now->complete) { have_game(ui); return; }
+    if (ui->sure && !now->active) { ui->sure = 0; ui->note[0] = 0; }
+    if (strcmp(now->host, was->host) || now->port != was->port || now->active != was->active || strcmp(now->message, was->message) || (memcmp(now, was, sizeof(*now)) && due(ui))) {
+        *was = *now; ui->dirty = 1; ui->shown_at = ui->now;
+    }
+}
+
+void koc_ui_steam(KocUi *ui, const KocSteam *now)
+{
+    KocSteam *was = &ui->steam;
+    if (ui->screen != KOC_SCREEN_STEAM) return;
+    if (now->phase == KOC_STEAM_DONE) { have_game(ui); return; }
+    if (ui->sure && now->phase != KOC_STEAM_LOADING) { ui->sure = 0; ui->note[0] = 0; }
+    if (now->phase != was->phase || strcmp(now->link, was->link) || strcmp(now->message, was->message) || (memcmp(now, was, sizeof(*now)) && due(ui))) { *was = *now; ui->dirty = 1; ui->shown_at = ui->now; }
 }
 
 static void ask(KocUi *ui, KocAsk what)
@@ -78,8 +173,26 @@ static void finish(KocUi *ui, const char *player, const char *address)
 
 static void pressed(KocUi *ui, uint32_t button)
 {
-    ui->dirty = 1; ui->note[0] = 0; ui->bad = 0; ui->offline = 0;
+    int sure = ui->sure;
+    ui->dirty = 1; ui->note[0] = 0; ui->bad = 0; ui->offline = 0; ui->sure = 0;
     switch (ui->screen) {
+    case KOC_SCREEN_GET:
+        if (button == KOC_UP) ui->by_hand = 0;
+        if (button == KOC_DOWN) ui->by_hand = 1;
+        if (button == KOC_CROSS) picked_way(ui);
+        break;
+    case KOC_SCREEN_DRIVE:
+        if (button == KOC_UP && ui->drive) ui->drive--;
+        if (button == KOC_DOWN && ui->drive + 1 < ui->drive_count) ui->drive++;
+        if (button == KOC_CROSS) get(ui);
+        if (button == KOC_CIRCLE) go(ui, KOC_SCREEN_GET);
+        break;
+    case KOC_SCREEN_IMPORT:
+        if (button == KOC_CIRCLE) leave_get(ui, ui->import.active, sure);
+        break;
+    case KOC_SCREEN_STEAM:
+        if (button == KOC_CIRCLE) leave_get(ui, ui->steam.phase == KOC_STEAM_LOADING, sure);
+        break;
     case KOC_SCREEN_SIGN_IN:
         if (button == KOC_LEFT && ui->cell) ui->cell--;
         if (button == KOC_RIGHT && ui->cell < 5) ui->cell++;
@@ -460,6 +573,134 @@ static void step(int number, int y, const char *title, const char *more)
     if (more) write_at(&koc_small, 820, y + 48, SOFT, more);
 }
 
+/* A QR code in a white box, as large as fits. */
+static void draw_link(const char *text, int x, int y, int size)
+{
+    uint64_t rows[KOC_QR_MAX];
+    int n = koc_qr_make(text, rows), dot_size = n ? size / (n + 8) : 0, in = n ? (size - n * dot_size) / 2 : 0;
+    box(x, y, size, size, 20, 0xffffff);
+    for (int r = 0; r < n; r++) for (int c = 0; c < n; c++) if (rows[r] >> c & 1)
+        for (int j = 0; j < dot_size; j++) for (int i = 0; i < dot_size; i++) canvas[(y + in + r * dot_size + j) * KOC_WIDTH + x + in + c * dot_size + i] = 0xff000000u;
+}
+
+static void draw_get(const KocUi *ui)
+{
+    static const char *const ways[2][2] = {
+        { "Download it from Steam", "Scan a code with the Steam app on your phone, and the PS5 downloads the game." },
+        { "Send it from a computer", "Open a page on the computer that has the game, and send it over your home network." },
+    };
+    head("Get the game", NULL);
+    paragraph(&koc_body, MARGIN, 224, 1500, SOFT, "Knockout City is free on Steam. Its 23.5 GB of files need to be put on this PS5 once.");
+    for (int i = 0; i < 2; i++) {
+        int y = 380 + i * 196, here = i == ui->by_hand, w = KOC_WIDTH - 2 * MARGIN;
+        if (here) box(MARGIN - 5, y - 5, w + 10, 176, 24, ACCENT);
+        box(MARGIN, y, w, 166, 20, here ? PANEL_UP : PANEL);
+        write_at(&koc_strong, MARGIN + 44, y + 38, WHITE, ways[i][0]);
+        write_at(&koc_small, MARGIN + 44, y + 88, SOFT, ways[i][1]);
+    }
+}
+
+static void draw_drives(const KocUi *ui)
+{
+    int first = ui->drive >= ROWS ? ui->drive - ROWS + 1 : 0;
+    head("Pick a drive for the game", NULL);
+    for (int i = first; i < ui->drive_count && i < first + ROWS; i++) {
+        const KocDrive *d = &ui->drives[i];
+        int y = 224 + (i - first) * 106, here = i == ui->drive, w = KOC_WIDTH - 2 * MARGIN, fits = koc_game_fits(d);
+        char name[48], line[48], size[16];
+        if (here) box(MARGIN - 5, y - 5, w + 10, 102, 20, ACCENT);
+        box(MARGIN, y, w, 92, 16, here ? PANEL_UP : PANEL);
+        snprintf(name, sizeof(name), "%s", d->name); if (name[0] >= 'a' && name[0] <= 'z') name[0] = (char)(name[0] - 32);
+        write_at(&koc_strong, MARGIN + 36, y + 24, fits ? WHITE : DIM, name);
+        if (!fits) write_at(&koc_small, MARGIN + 740, y + 29, WARNING, "Not enough room");
+        else if (d->here) { snprintf(line, sizeof(line), "%s of the game is here already", amount(size, d->here)); write_at(&koc_small, MARGIN + 740, y + 29, GOOD, line); }
+        if (d->free == UINT64_MAX) continue;
+        snprintf(line, sizeof(line), "%s free", amount(size, d->free));
+        write_at(&koc_small, MARGIN + w - 36 - width(&koc_small, line), y + 29, fits ? WHITE : SOFT, line);
+    }
+}
+
+/* How far the game's files are. Returns the y below it. */
+static int draw_progress(int y, const char *file, int part, int parts, uint64_t received, uint64_t total, uint64_t rate)
+{
+    char line[120], one[16], two[16];
+    int w = KOC_WIDTH - 2 * MARGIN, percent = total ? (int)(received * 100 / total) : 0, full = total ? (int)(received * (uint64_t)w / total) : 0;
+    snprintf(line, sizeof(line), "%d%%", percent > 100 ? 100 : percent); write_at(&koc_digit, MARGIN, y, WHITE, line);
+    if (parts) { snprintf(line, sizeof(line), "%s, file %d of %d", file, part, parts); write_at(&koc_small, KOC_WIDTH - MARGIN - width(&koc_small, line), y + 62, SOFT, line); }
+    box(MARGIN, y + 124, w, 28, 14, PANEL); if (full >= 28) box(MARGIN, y + 124, full > w ? w : full, 28, 14, ACCENT);
+    int x = write_at(&koc_body, MARGIN, y + 178, WHITE, amount(one, received));
+    snprintf(line, sizeof(line), " of %s", amount(two, total)); x = write_at(&koc_body, x, y + 178, WHITE, line);
+    if (rate && total > received) {
+        unsigned minutes = (unsigned)((total - received) / rate / 60 + 1);
+        if (minutes > 90) snprintf(line, sizeof(line), " at %u MB/s, about %u hours left", (unsigned)(rate / 1000000u), (minutes + 30) / 60);
+        else snprintf(line, sizeof(line), " at %u MB/s, about %u minute%s left", (unsigned)(rate / 1000000u), minutes, minutes == 1 ? "" : "s");
+        write_at(&koc_body, x, y + 178, SOFT, line);
+    }
+    return y + 250;
+}
+
+static const char *drive_name(const KocUi *ui, char out[48])
+{
+    const char *name = ui->drive < ui->drive_count ? ui->drives[ui->drive].name : "";
+    snprintf(out, 48, "%s%.40s", strncmp(name, "the ", 4) ? "the " : "", name); return out;
+}
+
+static void draw_import(const KocUi *ui)
+{
+    enum { SIZE = 518 };
+    const KocImport *in = &ui->import;
+    char address[40], link[64], line[160], on[48];
+    snprintf(address, sizeof(address), "%s:%u", in->host, in->port);
+    if (in->received) {
+        int y;
+        head(in->active ? "The game is coming in" : "Waiting for the computer", NULL);
+        y = draw_progress(236, in->file, in->part, in->parts, in->received, in->total, in->active ? in->rate : 0);
+        if (in->active) { write_at(&koc_small, MARGIN, y, SOFT, "Leave the page open, and keep the computer awake."); return; }
+        paragraph(&koc_body, MARGIN, y, 1500, SOFT, "The connection was lost. If the page doesn't go on by itself, open it again and send the game again. It goes on where it stopped.");
+        y = write_at(&koc_strong, MARGIN, y + 110, WHITE, address); y = write_at(&koc_body, y + 60, 596, SOFT, "Code"); write_at(&koc_strong, y + 16, 596, WHITE, in->key);
+        return;
+    }
+    head("Send the game from a computer", NULL);
+    if (in->failed) return;
+    if (!in->host[0]) { paragraph(&koc_body, MARGIN, 236, 1300, SOFT, in->port ? "The PS5 isn't connected to a network. Connect it in the PS5's settings, and this goes on by itself." : "One moment\xe2\x80\xa6"); return; }
+    snprintf(link, sizeof(link), "http://%s/?key=%s", address, in->key);
+    draw_link(link, MARGIN, 236, SIZE);
+    middle(&koc_small, MARGIN + SIZE / 2, 236 + SIZE + 22, SOFT, "or scan this with a phone or tablet");
+    step(1, 236, "Open this address on the computer that has the game", NULL);
+    write_at(&koc_title, 820, 290, WHITE, address);
+    step(2, 420, "Enter this code there", NULL);
+    snprintf(line, sizeof(line), "%.3s %.3s", in->key, in->key + 3); write_at(&koc_title, 820, 474, WHITE, line);
+    step(3, 604, "Choose the game's folder and send it", "The page shows where Steam keeps it.");
+    snprintf(line, sizeof(line), "The game goes onto %s.", drive_name(ui, on)); write_at(&koc_small, 820, 764, SOFT, line);
+}
+
+static void draw_steam(const KocUi *ui)
+{
+    enum { SIZE = 518 };
+    const KocSteam *in = &ui->steam;
+    char line[160], on[48];
+    if (in->phase == KOC_STEAM_LOADING || in->phase == KOC_STEAM_CHECKING) {
+        head(in->phase == KOC_STEAM_CHECKING ? "Checking the game" : "Downloading the game", NULL);
+        int y = draw_progress(236, in->file, in->part, in->parts, in->received, in->total, in->rate);
+        paragraph(&koc_small, MARGIN, y, 1500, SOFT, in->phase == KOC_STEAM_CHECKING ? "Making sure every file is right. This takes a few minutes." :
+                  "Leave the app open. If it stops, open the app again and pick Steam once more: it goes on where it stopped.");
+        return;
+    }
+    head("Download the game from Steam", NULL);
+    if (in->phase == KOC_STEAM_SCAN && in->link[0]) {
+        draw_link(in->link, MARGIN, 236, SIZE);
+        step(1, 236, "Open the Steam app on your phone", "Sign in there first if you haven't yet.");
+        step(2, 366, "Tap the shield at the bottom, then scan this code", "It's called Steam Guard. Use the app's own scanner, not the phone's camera.");
+        step(3, 496, "Say yes on your phone", "Your password never reaches the PS5, and the sign-in isn't kept.");
+        if (in->message[0]) { write_at(&koc_strong, 820, 656, GOOD, in->message); return; }
+        snprintf(line, sizeof(line), "The game goes onto %s.", drive_name(ui, on)); write_at(&koc_small, 820, 656, SOFT, line);
+        return;
+    }
+    if (in->phase == KOC_STEAM_FAILED) paragraph(&koc_body, MARGIN, 236, 1500, WARNING, in->message);
+    else
+        write_at(&koc_body, MARGIN, 236, SOFT, in->message[0] ? in->message : in->phase == KOC_STEAM_SIGNING_IN ? "Signing in to Steam\xe2\x80\xa6" : in->phase == KOC_STEAM_PREPARING ? "Asking Steam for the game\xe2\x80\xa6" : "Connecting to Steam\xe2\x80\xa6");
+}
+
 static void draw_sign_in(const KocUi *ui)
 {
     enum { DOT = 14, QUIET = 4 };
@@ -542,6 +783,10 @@ void koc_ui_draw(KocUi *ui, uint32_t *pixels, uint32_t *scenery)
     if (painted != scenery) { canvas = scenery; background(); painted = scenery; }
     canvas = pixels; memcpy(pixels, scenery, (size_t)KOC_WIDTH * KOC_HEIGHT * 4);
     switch (ui->screen) {
+    case KOC_SCREEN_GET: draw_get(ui); break;
+    case KOC_SCREEN_DRIVE: draw_drives(ui); break;
+    case KOC_SCREEN_IMPORT: draw_import(ui); break;
+    case KOC_SCREEN_STEAM: draw_steam(ui); break;
     case KOC_SCREEN_SIGN_IN: draw_sign_in(ui); break;
     case KOC_SCREEN_NAME: draw_name(ui); break;
     case KOC_SCREEN_SERVERS: draw_servers(ui); break;
@@ -560,8 +805,14 @@ void koc_ui_draw(KocUi *ui, uint32_t *pixels, uint32_t *scenery)
         ui->dirty = 0;
         return;
     }
+    const char *more = ui->screen == KOC_SCREEN_IMPORT ? ui->import.message : ui->screen == KOC_SCREEN_STEAM && ui->steam.phase == KOC_STEAM_LOADING ? ui->steam.message : "";
     if (ui->note[0]) write_at(&koc_small, MARGIN, 884, ui->bad ? WARNING : SOFT, ui->note);
+    else if (more[0]) write_at(&koc_small, MARGIN, 884, WARNING, more);
     switch (ui->screen) {
+    case KOC_SCREEN_GET: hint(x, KOC_CROSS, "Select"); break;
+    case KOC_SCREEN_DRIVE: x = hint(x, KOC_CROSS, "Use this drive"); hint(x, KOC_CIRCLE, "Back"); break;
+    case KOC_SCREEN_IMPORT: hint(x, KOC_CIRCLE, ui->import.active ? "Stop" : "Back"); break;
+    case KOC_SCREEN_STEAM: hint(x, KOC_CIRCLE, ui->steam.phase == KOC_STEAM_LOADING ? "Stop" : "Back"); break;
     case KOC_SCREEN_SIGN_IN: x = hint(x, KOC_CROSS, ui->cell == 5 || (ui->digits[ui->cell] && ui->digits[ui->cell + 1]) ? "Sign in" : "Next"); x = hint(x, KOC_CIRCLE, "Erase"); x = hint(x, KOC_TRIANGLE, "Use the keyboard"); hint(x, KOC_SQUARE, "Private server"); break;
     case KOC_SCREEN_NAME: x = hint(x, KOC_CROSS, ui->name[0] ? "Create my player" : "Type a name"); if (ui->name[0]) x = hint(x, KOC_TRIANGLE, "Change it"); hint(x, KOC_CIRCLE, "Back"); break;
     case KOC_SCREEN_SERVERS: x = hint(x, KOC_CROSS, ui->row == ui->count ? "Open" : "Join"); x = hint(x, KOC_SQUARE, "Refresh"); hint(x, KOC_TRIANGLE, "Sign out"); break;

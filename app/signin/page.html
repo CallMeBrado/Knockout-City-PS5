@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src data:; form-action 'none'; base-uri 'none'">
+<link rel="icon" href="data:,">
+<title>Knockout City for PS5</title>
+<style>
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+:root{color-scheme:dark;font:17px/1.5 system-ui,"Segoe UI",sans-serif;color:#f5f3ff;--gold:#ffc83d;--soft:#c3bde0;--panel:#2a2350;--up:#3a3170;--ink:#171230}
+body{margin:0;min-height:100vh;min-height:100svh;background:#17112f linear-gradient(#17112f,#3b1f5c) fixed;overflow-wrap:anywhere}
+main{width:min(100%,680px);margin:auto;padding:clamp(28px,7vh,72px) 20px 40px}
+h1,h2,p,ol{margin:0;padding:0}
+h1{font-size:clamp(27px,6vw,38px);line-height:1.15;letter-spacing:-.02em;margin-bottom:10px}
+main>p{color:var(--soft);max-width:56ch}
+a{color:var(--gold);text-underline-offset:3px}
+ol{list-style:none;margin:32px 0 0;counter-reset:n}
+li{position:relative;padding:0 0 30px 58px;counter-increment:n}
+li:before{content:counter(n);position:absolute;left:0;top:-3px;width:36px;height:36px;border-radius:50%;background:var(--gold);color:var(--ink);font-weight:800;display:grid;place-items:center}
+li p{color:var(--soft);margin-top:3px}
+h2,label{display:block;font-size:19px;font-weight:700;line-height:1.5}
+input[type=text]{margin-top:12px;font:700 30px/1.2 ui-monospace,Consolas,monospace;letter-spacing:.28em;color:#fff;background:var(--panel);border:2px solid #5d5394;border-radius:12px;padding:10px 0 10px .5em;width:7.4em}
+input::placeholder{color:#6a6196}
+button{font:inherit;font-weight:700;color:inherit;border:0;border-radius:12px;cursor:pointer}
+button:disabled{cursor:default}
+:focus-visible{outline:3px solid var(--gold);outline-offset:3px}
+#drop{display:block;width:100%;margin-top:14px;padding:26px 18px;background:var(--panel);border:2px dashed #7a70b4;text-align:center}
+#drop:hover:not(:disabled),#drop.over{background:var(--up);border-color:var(--gold)}
+#drop.good{border:2px solid #5fe0a8}
+#drop span{display:block;font-weight:450;font-size:16px;color:var(--soft)}
+#files{background:none;color:var(--gold);font-size:16px;padding:10px 0;text-decoration:underline;text-underline-offset:3px}
+#send,#stop{width:100%;padding:16px;font-size:19px}
+#send{background:var(--gold);color:var(--ink)}
+#send:hover:not(:disabled){background:#ffd86f}
+#send:disabled{background:#4a4177;color:#c3bde0}
+#stop{background:var(--panel);margin-top:22px;font-size:17px}
+#stop:hover{background:var(--up)}
+#error{margin:0 0 22px;padding:14px 18px;border-radius:12px;background:#4d1f3b;border:1px solid #ff8f7a;color:#ffd9d1}
+#phone{margin-top:24px;padding:16px 18px;border-radius:12px;background:var(--panel)}
+#phone b{white-space:nowrap}
+#going{margin-top:32px;padding:28px clamp(18px,5vw,32px);border-radius:18px;background:var(--panel)}
+#percent{font-size:56px;font-weight:800;line-height:1;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
+#bar{height:14px;border-radius:7px;background:#171230;margin:20px 0 16px;overflow:hidden}
+#bar div{height:100%;width:0;border-radius:7px;background:var(--gold)}
+#going p{color:var(--soft);font-variant-numeric:tabular-nums}
+#going p.main{color:#fff;font-weight:650}
+#done{margin-top:32px}
+#done p{color:var(--soft)}
+</style>
+</head>
+<body>
+<main>
+  <h1 id="title" tabindex="-1">Put Knockout City on your PS5</h1>
+  <p id="about">This page sends the game from this device to the PS5 over your home network. It's 23.5 GB, and you only need to do it once.</p>
+  <noscript><p>Turn on JavaScript in this browser to send the game.</p></noscript>
+  <p id="phone" hidden>The game's files are on the computer that has Steam. Open <b id="here"></b> on that computer instead.</p>
+  <form id="setup" novalidate>
+    <ol>
+      <li>
+        <h2>Get the game from Steam</h2>
+        <p>It's free. Install <a href="https://store.steampowered.com/app/2915930/" target="_blank" rel="noreferrer noopener">Knockout City - Private Server Edition</a> on this computer, unless you already have it.</p>
+      </li>
+      <li>
+        <h2>Choose its folder</h2>
+        <p>In your Steam library, right-click the game, choose Manage, then Browse local files. You need the folder named KnockoutCity.</p>
+        <input type="file" id="folder" webkitdirectory hidden>
+        <input type="file" id="some" multiple accept=".exe,.zip" hidden>
+        <button type="button" id="drop"><b id="chosen">Choose the KnockoutCity folder</b><span id="more">or drop it here</span></button>
+        <button type="button" id="files">Choose the files one by one</button>
+      </li>
+      <li>
+        <label for="code">Enter the code on your TV</label>
+        <input type="text" id="code" inputmode="numeric" maxlength="6" autocomplete="off" placeholder="000000">
+      </li>
+    </ol>
+    <p id="error" role="alert" hidden></p>
+    <button id="send" disabled>Send the game to the PS5</button>
+  </form>
+  <div id="going" hidden>
+    <div id="percent">0%</div>
+    <div id="bar" role="progressbar" aria-label="Sent" aria-valuemin="0" aria-valuemax="100"><div></div></div>
+    <p class="main" id="phase" role="status"></p>
+    <p id="details"></p>
+    <button type="button" id="stop">Stop</button>
+  </div>
+  <div id="done" hidden>
+    <p>Go on with the controller. You can close this page.</p>
+  </div>
+</main>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const NEEDED = ['KnockoutCity.exe', 'data-shared.zip', 'data-gen2.zip'], PIECE = 64 << 20;
+const code = $('code'), wait = ms => new Promise(done => setTimeout(done, ms));
+const gb = n => n < 1e9 ? Math.round(n / 1e6) + ' MB' : (n / 1e9).toFixed(1) + ' GB';
+let picked = null, run = null;
+
+const key = new URLSearchParams(location.search).get('key');
+if (/^\d{6}$/.test(key)) { code.value = key; history.replaceState(null, '', location.pathname); }
+if (matchMedia('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches) { $('here').textContent = 'http://' + location.host; $('phone').hidden = false; }
+
+function error(text) { $('error').textContent = text; $('error').hidden = !text; }
+function refresh() { $('send').disabled = !picked || !/^\d{6}$/.test(code.value); }
+
+// The three files that lie next to KnockoutCity.exe; Steam's other folder has the server, which isn't needed.
+function choose(list) {
+  const at = f => (f.where || f.file.webkitRelativePath || '').replace(/[^/]*$/, '');
+  const same = (a, b) => a.toLowerCase() === b.toLowerCase();
+  const all = list.map(f => f.file ? f : {file: f}), game = all.find(f => same(f.file.name, NEEDED[0]));
+  const found = NEEDED.map(name => all.find(f => same(f.file.name, name) && (!game || at(f) === at(game))));
+  const missing = NEEDED.filter((name, i) => !found[i]), empty = found.find(f => f && f.file.size < 4097);
+  error('');
+  picked = null;
+  if (missing.length === NEEDED.length) error("The game isn't in there. Choose the folder named KnockoutCity.");
+  else if (missing.length) error('Not all of the game is there. Missing: ' + missing.join(', ') + '.');
+  else if (empty) error(empty.file.name + " is empty. In Steam, open the game's Properties, then Installed Files, and choose Verify integrity of game files.");
+  else picked = found.map((f, i) => ({name: NEEDED[i], file: f.file}));
+  const size = picked && picked.reduce((sum, f) => sum + f.file.size, 0);
+  $('drop').classList.toggle('good', !!picked);
+  $('chosen').textContent = picked ? 'Knockout City, ' + gb(size) : 'Choose the KnockoutCity folder';
+  $('more').textContent = picked ? 'Ready to send' : 'or drop it here';
+  refresh();
+  if (picked && $('send').disabled) code.focus();
+}
+
+async function walk(entry, out, depth) {
+  if (entry.isFile) out.push({file: await new Promise((ok, no) => entry.file(ok, no)), where: entry.fullPath});
+  else if (depth < 3) {
+    const reader = entry.createReader();
+    for (let more; (more = await new Promise((ok, no) => reader.readEntries(ok, no))).length;) for (const one of more) await walk(one, out, depth + 1);
+  }
+}
+$('drop').onclick = () => $('folder').click();
+$('files').onclick = () => $('some').click();
+for (const id of ['folder', 'some']) $(id).onchange = event => { if (event.target.files.length) choose([...event.target.files]); event.target.value = ''; };
+document.ondragover = event => { event.preventDefault(); if (!run) $('drop').classList.add('over'); };
+document.ondragleave = event => { if (!event.relatedTarget) $('drop').classList.remove('over'); };
+document.ondrop = async event => {
+  event.preventDefault();
+  $('drop').classList.remove('over');
+  if (run) return;
+  const entries = [...event.dataTransfer.items].map(i => i.webkitGetAsEntry && i.webkitGetAsEntry()).filter(Boolean), out = [];
+  try { for (const entry of entries) await walk(entry, out, 0); choose(out); }
+  catch { error("This browser couldn't read that. Click the box and choose the folder instead."); }
+};
+code.oninput = () => { code.value = code.value.replace(/\D/g, ''); error(''); refresh(); };
+window.addEventListener('beforeunload', event => { if (run) { event.preventDefault(); event.returnValue = ''; } });
+
+class Refused extends Error {}
+// One request to the PS5. A lost connection gives null: ask again where it stands, and go on from there.
+function ask(state, method, file, more, body, moved) {
+  return new Promise((done, fail) => {
+    const request = state.request = new XMLHttpRequest();
+    request.open(method, '/file?' + new URLSearchParams({key: code.value, name: file.name, size: file.file.size, ...more}));
+    request.timeout = body ? 0 : 20000;
+    if (moved) request.upload.onprogress = event => moved(event.loaded);
+    request.onload = () => {
+      let answer = {};
+      try { answer = JSON.parse(request.responseText); } catch {}
+      if (request.status === 200) done(answer);
+      else if (request.status === 409) done(null);
+      else fail(Object.assign(new Refused(answer.message || "The PS5 didn't accept that. Try again."), {status: request.status}));
+    };
+    request.onerror = request.ontimeout = request.onabort = () => done(null);
+    request.send(body || null);
+  });
+}
+
+function show(state, sent) {
+  const now = performance.now(), percent = Math.min(100, Math.floor(sent * 100 / state.total));
+  state.marks.push([now, sent]);
+  while (state.marks.length > 2 && now - state.marks[0][0] > 12000) state.marks.shift();
+  const [then, before] = state.marks[0], rate = now - then > 1500 ? (sent - before) * 1000 / (now - then) : 0;
+  const minutes = rate > 0 ? Math.ceil((state.total - sent) / rate / 60) : 0;
+  $('percent').textContent = percent + '%';
+  $('bar').setAttribute('aria-valuenow', percent);
+  $('bar').firstElementChild.style.width = percent + '%';
+  $('details').textContent = gb(sent) + ' of ' + gb(state.total) + (rate > 0 ? ' at ' + Math.round(rate / 1e6) + ' MB/s' : '') +
+    (minutes > 90 ? ', about ' + Math.round(minutes / 60) + ' hours left' : minutes ? ', about ' + minutes + (minutes === 1 ? ' minute left' : ' minutes left') : '');
+}
+
+// Where a file stands on the PS5, however long the connection is away.
+async function stands(state, file) {
+  for (let tries = 0; run === state; tries++) {
+    const answer = await ask(state, 'GET', file, {});
+    if (answer) { say(state, 'Keep this page open and this device awake.'); return answer; }
+    if (tries > 1) say(state, state.reached ? "The PS5 isn't answering. Trying again…" : "Can't reach the PS5. Is the code still on the TV?");
+    await wait(Math.min(5000, 700 + tries * 700));
+  }
+}
+function say(state, text) { if (run === state) $('phase').textContent = text; }
+
+async function send(state) {
+  const have = [];
+  for (const file of picked) {
+    const answer = await stands(state, file);
+    if (run !== state) return;
+    state.reached = true;
+    have.push(answer.done ? file.file.size : answer.have);
+    state.free = answer.free; state.place = answer.place; state.complete = answer.complete;
+  }
+  const left = state.total - have.reduce((a, b) => a + b, 0);
+  if (state.free && left > state.free) throw new Refused("There isn't enough room on the PS5's " + state.place.replace("the PS5's ", '') + '. It has ' + gb(state.free) + ' free, and ' + gb(left) + ' is needed. Go back on the TV and pick another drive, or make room.');
+  let before = 0;
+  for (const [i, file] of picked.entries()) {
+    let at = have[i];
+    while (at < file.file.size) {
+      const piece = file.file.slice(at, at + PIECE), start = at;
+      const answer = await ask(state, 'PUT', file, {from: at, before, all: state.total, n: i + 1, of: picked.length}, piece, loaded => { if (run === state) show(state, before + start + Math.min(loaded, piece.size)); });
+      if (run !== state) return;
+      // Reading fails when the file changed or its drive is gone; the PS5 has nothing to do with that.
+      if (!answer) { try { await file.file.slice(at, at + 16).arrayBuffer(); } catch { throw new Refused("This device can't read " + file.name + ' any more. Choose the folder again.'); } }
+      const next = answer || await stands(state, file);
+      if (run !== state) return;
+      at = next.done ? file.file.size : next.have;
+      state.complete = next.complete;
+    }
+    before += file.file.size;
+    show(state, before);
+  }
+  if (!state.complete) throw new Refused("Everything was sent, but the PS5 couldn't use it. Close the app on the PS5, open it again, and send the game again.");
+}
+
+$('setup').onsubmit = async event => {
+  event.preventDefault();
+  if ($('send').disabled || run) return;
+  const state = run = {total: picked.reduce((sum, f) => sum + f.file.size, 0), marks: [], reached: false};
+  error('');
+  $('setup').hidden = true; $('phone').hidden = true; $('going').hidden = false;
+  show(state, 0); $('details').textContent = '';
+  say(state, 'Connecting to the PS5…');
+  let failed = null;
+  try { await send(state); } catch (problem) { failed = problem; }
+  if (run !== state) return;
+  run = null;
+  $('going').hidden = true;
+  if (!failed) { $('title').textContent = 'The game is on your PS5'; $('about').hidden = true; $('done').hidden = false; $('title').focus(); return; }
+  $('setup').hidden = false;
+  error(failed instanceof Refused ? failed.message : 'Something went wrong on this page. Reload it and send the game again. It goes on where it stopped.');
+  if (failed.status === 403) { code.focus(); code.select(); }
+  $('error').scrollIntoView({block: 'center'});
+};
+$('stop').onclick = () => {
+  const state = run; run = null;
+  if (state && state.request) state.request.abort();
+  $('going').hidden = true; $('setup').hidden = false;
+  error('Stopped. Send the game again to go on where it stopped.');
+};
+refresh();
+</script>
+</body>
+</html>

@@ -42,6 +42,7 @@ def start(profile, dry):
     with ftplib.FTP() as ftp:
         ftp.connect(HOST, 2121, timeout=20); ftp.login()
         ftp.storbinary(f"STOR /data/homebrew/PPSA94050/{PROFILE}", io.BytesIO(profile))
+        ftp.storbinary("STOR /data/homebrew/PPSA94050/resources/koc-skip", io.BytesIO(b"1"))     # this start only: past the start screen
         back = io.BytesIO(); ftp.retrbinary(f"RETR /data/homebrew/PPSA94050/{PROFILE}", back.write)
     if back.getvalue() != profile: raise kit.KitError("The start options didn't arrive whole on the PS5.")
 
