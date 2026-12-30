@@ -11,10 +11,12 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent; LOCAL, APP = HERE / "out" / "PPSA94050", "/data/homebrew/PPSA94050"
 SYSTEM32, WINE = "resources/prefixes/knockout-city/drive_c/windows/system32", "win/wine/lib/wine/x86_64-windows"
 go = "--go" in sys.argv
+# The PS5's address: PS5_HOST, or a file ps5-host.txt beside this one, which stays out of the repository.
+HOST = os.environ.get("PS5_HOST") or ((HERE / "ps5-host.txt").read_text().strip() if (HERE / "ps5-host.txt").is_file() else sys.exit("Set PS5_HOST to your PS5's address."))
 
 
 def connect():
-    ftp = ftplib.FTP(); ftp.connect(os.environ.get("PS5_HOST", "172.30.0.212"), 2121, timeout=60); ftp.login(); ftp.voidcmd("TYPE I")
+    ftp = ftplib.FTP(); ftp.connect(HOST, 2121, timeout=60); ftp.login(); ftp.voidcmd("TYPE I")
     return ftp
 
 

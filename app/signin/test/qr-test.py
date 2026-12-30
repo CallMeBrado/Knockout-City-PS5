@@ -28,7 +28,7 @@ def read(m):
         for b in w: t = (EXP[LOG[t] + s] if t else 0) ^ b
         assert t == 0, "checksum"
     s = "".join(f"{b:08b}" for b in w[:data]); assert s[:4] == "0100"; k = int(s[4:12], 2); return bytes(int(s[12 + 8 * i:20 + 8 * i], 2) for i in range(k)).decode()
-random.seed(5); texts = ["http://172.30.0.212:8080/?key=012345", "https://s.team/q/1/9223372036854775807", "x", "a" * 42, "a" * 43, "b" * 78, "b" * 79, "c" * 106] + ["".join(chr(random.randint(33, 126)) for _ in range(random.randint(1, 106))) for _ in range(300)]
+random.seed(5); texts = ["http://192.168.1.20:8080/?key=012345", "https://s.team/q/1/9223372036854775807", "x", "a" * 42, "a" * 43, "b" * 78, "b" * 79, "c" * 106] + ["".join(chr(random.randint(33, 126)) for _ in range(random.randint(1, 106))) for _ in range(300)]
 out = subprocess.run([tool, *texts, "d" * 107], capture_output=True, text=True, check=True).stdout.split("\n"); i = 0
 for t in texts: n = int(out[i]); assert read(out[i + 1:i + 1 + n]) == t, t; i += 1 + n
 assert out[i] == "0"; print(f"ok   {len(texts)} QR codes read back, one too long refused")

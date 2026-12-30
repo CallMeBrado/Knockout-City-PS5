@@ -1,6 +1,6 @@
 # Sourced by the build scripts, inside WSL (PS5Build). Builds in memory (/dev/shm/koc) from clean copies of the
 # checkouts beside this file: quicker than D:, no spaces in the path, and no Windows line endings.
-APP="/mnt/d/Knockout City PS5/app"
+APP=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 T=/dev/shm/koc
 export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0='*' GIT_CONFIG_KEY_1=advice.detachedHead GIT_CONFIG_VALUE_1=false
 export PS5_CLANG=${PS5_CLANG:-$(command -v clang-18 || command -v clang-19)}

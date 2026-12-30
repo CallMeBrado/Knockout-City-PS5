@@ -7,7 +7,9 @@
 import os, socket, subprocess, sys, time
 from pathlib import Path
 
-HOST, TITLE, HERE = os.environ.get("PS5_HOST", "172.30.0.212"), "PPSA94050", Path(__file__).resolve().parent
+TITLE, HERE = "PPSA94050", Path(__file__).resolve().parent
+# The PS5's address: PS5_HOST, or a file ps5-host.txt beside this one, which stays out of the repository.
+HOST = os.environ.get("PS5_HOST") or ((HERE / "ps5-host.txt").read_text().strip() if (HERE / "ps5-host.txt").is_file() else sys.exit("Set PS5_HOST to your PS5's address."))
 
 
 def ask(command):

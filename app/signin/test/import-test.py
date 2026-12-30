@@ -50,7 +50,7 @@ try:
     check("the TV shows how far it is", i.until(lambda x: x["received"] == 30_000_000) and i.now["active"] == 1 and i.now["file"] == "data-shared.zip" and i.now["part"] == 2 and i.now["total"] == ALL, i.now);
     s = i.ask("PUT", i.path("data-shared.zip", len(shared), start=0), b"y" * 1000); check("a piece from the wrong place: told the right one", s[0] == 409 and s[1]["have"] == 30_000_000, s)
     check("a piece past the end is refused", i.ask("PUT", i.path("data-shared.zip", len(shared), start=30_000_000), shared[30_000_000:] + b"z")[0] == 400)
-    check("closing the app keeps it too", i.end().get("ended") == 1); i = Import(r); check("a new code each time, and it knows what is there", i.now["key"] != n["key"] and i.first["drives"][0][2] == 30_000_000, (i.first, i.now)); a = i.ask("GET", i.path("data-shared.zip", len(shared)))[1]; check("and it goes on after opening again", a["have"] == 30_000_000, a)
+    check("closing the app keeps it too", i.end().get("ended") == 1); i = Import(r); check("a new code each time, and it knows what is there", i.now["key"] != n["key"] and i.first["drives"][0][2] == 30_000_000, (i.first, i.now)); a = i.ask("GET", i.path("data-shared.zip", len(shared)))[1]; check("the last piece, up to 64 MB, comes again after opening again", a["have"] == 0, a)
     s = i.ask("GET", i.path("data-shared.zip", len(shared) + 5))[1]; check("another version starts anew", s["have"] == 0, s)
     def whole(i, name, data, before=0, piece=64 << 20):
         at = i.ask("GET", i.path(name, len(data)))[1]["have"]; s = None
@@ -64,9 +64,9 @@ try:
     os.rename(r + "/mnt/ext1/KnockoutCity", r + "/mnt/usb0/KnockoutCity"); i = Import(r); check("and on another drive too", i.first["found"] == 1 and i.first["applied"] == 1 and i.first["exe"].endswith("\\mnt\\usb0\\KnockoutCity\\game\\KnockoutCity.exe") and i.first["drives"][2][2] == ALL, i.first); i.end()
     os.truncate(r + "/mnt/usb0/KnockoutCity/game/data-gen2.zip", len(gen2) - 1); i = Import(r); check("a cut-off file isn't the game", i.first["found"] == 0 and i.first["applied"] == 0); i.end(); shutil.rmtree(r)
     # large files: the last piece of one the size of the real thing
-    r = drives("b", "/data"); g = r + "/data/KnockoutCity/game"; os.makedirs(g); big = 13_219_789_379; at = big - (20 << 20); tail = zipped(20 << 20, 7); f = bytearray(tail); f[-98 + 40:-98 + 56] = struct.pack("<QQ", 300, big - 98 - 300)
+    r = drives("b", "/data"); g = r + "/data/KnockoutCity/game"; os.makedirs(g); big = 13_219_789_379; at = big - (20 << 20); sure = at - (64 << 20); tail = bytes(64 << 20) + zipped(20 << 20, 7); f = bytearray(tail); f[-98 + 40:-98 + 56] = struct.pack("<QQ", 300, big - 98 - 300)
     with open(g + "/data-gen2.zip.part", "wb") as o: o.write(b"VZIP"); o.truncate(at)
-    open(g + "/data-gen2.zip.size", "w").write(str(big)); i = Import(r); s = i.ask("GET", i.path("data-gen2.zip", big))[1]; s2 = i.ask("PUT", i.path("data-gen2.zip", big, start=at), bytes(f)); check("beyond 4 GB", s["have"] == at and s2[1]["done"] and os.path.getsize(g + "/data-gen2.zip") == big and s2[1]["place"] == "the PS5's own storage", (s, s2)); i.end(); shutil.rmtree(r)
+    open(g + "/data-gen2.zip.size", "w").write(str(big)); i = Import(r); s = i.ask("GET", i.path("data-gen2.zip", big))[1]; i.ask("PUT", i.path("data-gen2.zip", big, start=sure), bytes(f[:64 << 20])); s2 = i.ask("PUT", i.path("data-gen2.zip", big, start=at), bytes(f[64 << 20:])); check("beyond 4 GB", s["have"] == sure and s2[1]["done"] and os.path.getsize(g + "/data-gen2.zip") == big and s2[1]["place"] == "the PS5's own storage", (s, s2)); i.end(); shutil.rmtree(r)
     # a full drive
     r = drives("c", "/mnt/usb0", "/data"); subprocess.run(["mount", "-t", "tmpfs", "-o", "size=40m", "none", r + "/mnt/usb0"], check=True)
     try:

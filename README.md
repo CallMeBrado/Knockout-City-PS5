@@ -7,11 +7,11 @@
 **The PC version of Knockout City, running as its own app on a jailbroken PS5, online on the Pirate Radio servers.**
 
 ![Platform](https://img.shields.io/badge/platform-PS5%20homebrew-0070D1?style=for-the-badge&logo=playstation&logoColor=white)
-![Status](https://img.shields.io/badge/status-in%20testing-FFC933?style=for-the-badge)
+[![Release](https://img.shields.io/github/v/release/CallMeBrado/Knockout-City-PS5?style=for-the-badge&color=FFC933&label=release)](https://github.com/CallMeBrado/Knockout-City-PS5/releases/latest)
 ![Refresh rate](https://img.shields.io/badge/up%20to-120%20fps-7B4DFF?style=for-the-badge)
 ![Resolution](https://img.shields.io/badge/up%20to-4K-3EC98A?style=for-the-badge)
 
-[Features](#features) · [Install](#install) · [First launch](#first-launch) · [Picture choices](#picture-choices) · [Help](#help) · [Build it](#build-it)
+[**Download**](https://github.com/CallMeBrado/Knockout-City-PS5/releases/latest) · [Features](#features) · [Install](#install) · [First launch](#first-launch) · [Picture choices](#picture-choices) · [Help](#help) · [Build it](#build-it)
 
 </div>
 
@@ -25,11 +25,12 @@
 - 🌐 **Online play** on the community's [Pirate Radio](https://kocity.cc) servers, or on a private server without an account.
 - 📱 **Sign in with your phone.** Scan a code and enter 6 numbers.
 - ⚡ **Up to 120 fps and up to 4K,** with a frame counter.
+- 🔘 **PlayStation button icons** in the game.
 - ⚙️ **A PS5 settings menu** over the game: hold **L3 and R3** together.
 - 🔄 **Reopens after game updates** and goes back to your server.
 
 > [!NOTE]
-> This is in testing. The Steam download, phone sign-in, online start, the Performance picture, reopening after an update and anonymous logs have worked on a real PS5. The PS5 settings menu is new and hasn't been confirmed there yet.
+> This is an early release, tested on one PS5 with a 120 Hz TV. The Steam download, phone sign-in, online play, PlayStation icons and reopening after an update work there. The Quality picture and the PS5 settings menu haven't been confirmed yet.
 
 ## Screenshots
 
@@ -47,7 +48,7 @@ These are the app's own start screens, drawn with example players and servers.
 
 | | |
 | --- | --- |
-| **PS5** | Jailbroken, with [ShadowMountPlus](https://github.com/drakmor/ShadowMountPlus) and an FTP server running |
+| **PS5** | Jailbroken, with an ELF loader on port 9021 (such as etaHEN or elfldr) and [ShadowMountPlus](https://github.com/drakmor/ShadowMountPlus) running |
 | **Space** | About 24 GB for the game and 1 GB for the app |
 | **Steam** | A free account and the Steam phone app. Not needed if you send the game from a computer |
 | **Pirate Radio** | A free account, which you can make during setup. Not needed for private servers |
@@ -55,11 +56,50 @@ These are the app's own start screens, drawn with example players and servers.
 
 ## Install
 
-There is no public download yet, so [build the app](#build-it) first.
+> [!IMPORTANT]
+> The app has to be on the console's own storage, in `/data/homebrew/PPSA94050`. It doesn't start from another drive. The game's 24 GB can go on an M.2 or USB drive: the app asks you on the first launch.
 
-1. Copy the whole `PPSA94050` folder to `/data/homebrew/` on the PS5 over FTP.
-2. Wait for ShadowMountPlus to say that Knockout City is installed.
-3. Open **Knockout City** from the home screen.
+### With RecompStore
+
+No computer needed. You need [RecompStore](https://github.com/elripalda/RecompStore) on your PS5.
+
+1. In RecompStore, open **Settings**, then **Sources**, and choose **Add a Source**.
+2. Enter this address. You can also send it from your phone with **My PS5** on [recompstore.com](https://recompstore.com):
+
+   ```text
+   github.com/CallMeBrado/Knockout-City-PS5
+   ```
+
+3. Open **Catalog**, then **Your Sources**, and install **Knockout City**.
+4. Open it from the home screen and follow [First launch](#first-launch).
+
+Knockout City isn't in RecompStore's own catalog yet, which is why you add this page as a source.
+
+### Manually
+
+You need a computer with an FTP program, such as [FileZilla](https://filezilla-project.org), and an FTP server running on the PS5.
+
+1. Download `PPSA94050-<version>.zip` from the [latest release](https://github.com/CallMeBrado/Knockout-City-PS5/releases/latest) and unzip it. You get a folder named `PPSA94050`.
+2. Connect the FTP program to your PS5's address. The port is usually `2121`.
+3. Copy the whole `PPSA94050` folder into `/data/homebrew/`, so that this file exists:
+
+   ```text
+   /data/homebrew/PPSA94050/eboot.bin
+   ```
+
+4. Wait for ShadowMountPlus to say that Knockout City is installed.
+5. Open it from the home screen and follow [First launch](#first-launch).
+
+If it goes straight back to the home screen, your FTP server may not have marked the programs as executable. In the FTP program, set the permissions of `eboot.bin`, `sce_module/libc.prx` and every `.prx` file in `win/wine/lib/wine/x86_64-unix/` to `755`, then open it again.
+
+### Update
+
+Close the game first.
+
+- **RecompStore:** install the update there.
+- **Manually:** copy the new `PPSA94050` folder over the old one and choose to overwrite. **Don't delete the old folder first:** your sign-in, the game's settings and its own updates are in it.
+
+The game's 24 GB aren't in that folder, so you don't download them again.
 
 ## First launch
 
@@ -113,6 +153,7 @@ Hold **L3 and R3** together in the game, or press **OPTIONS** on the start scree
 | Steam refuses the game | Add it to your library from its [store page](https://store.steampowered.com/app/2915930/), then try again |
 | "That code didn't work" | Open the sign-in page again for a new code |
 | The game closes after its update | Open the app again. The update is kept |
+| It goes straight back to the home screen | Check that ShadowMountPlus and the ELF loader are running. After a manual install, see the note about permissions under [Manually](#manually) |
 | It stays at 60 fps | Check that the TV and the PS5's video output have 120 Hz turned on, then the game's video settings |
 
 ## Privacy
@@ -123,12 +164,13 @@ Hold **L3 and R3** together in the game, or press **OPTIONS** on the start scree
 
 ## Build it
 
-You need Windows with WSL, Python 3 with Pillow and NumPy, and the projects listed in [app/SOURCES.md](app/SOURCES.md).
+You don't need this to play. You need Windows with WSL (Ubuntu with clang 18 or 19 and its lld and LLVM tools), Python 3 with Pillow, NumPy and etcpak, and the projects and downloads listed in [app/SOURCES.md](app/SOURCES.md).
 
 In WSL, from the `app` folder:
 
 ```bash
 KOC_OUT=title-signin bash build-title.sh
+bash build-layer.sh
 ```
 
 Then in Windows, from the same folder:
@@ -137,7 +179,7 @@ Then in Windows, from the same folder:
 python build-app.py --title title-signin
 ```
 
-The finished app is in `app/out/PPSA94050`.
+The finished app is in `app/out/PPSA94050`. `python make-release.py` packs it into the release zip.
 
 <details>
 <summary><b>What's in this repository</b></summary>
@@ -145,14 +187,13 @@ The finished app is in `app/out/PPSA94050`.
 | Path | What it is |
 | --- | --- |
 | `app/signin/` | The start screen: Steam download, import page, sign-in, server list, picture choice |
-| `app/layer/` | Frame pacing, the frame counter, and showing the menu over the game |
+| `app/layer/` | Frame pacing, the frame counter, showing the menu over the game, and the PlayStation icons |
 | `app/port/` | The PS5 settings menu and the anonymous logs, with the filter for what they may hold |
 | `app/portkit/` | The parts of ps5-port-kit they are made with |
 | `app/title/` | The app's profile, icon and art |
 | `app/build-title.sh`, `app/build-app.py` | Build the program, then the app folder |
-| `app/install-update.py` | Puts a new version over the one on a PS5 and keeps the game, sign-in and settings |
-| `app/first-launch.py` | Resets a PS5 to a first launch. **Deletes the game from it** |
-| [docs/test-kit.md](docs/test-kit.md) | The older PC test kit |
+| `app/make-release.py` | Packs the app into the release zip |
+| `app/install-update.py`, `app/push.py`, `app/get-logs.py`, `app/ps5.py` | For development: put a new build on a PS5 and get its logs |
 
 </details>
 
@@ -163,6 +204,10 @@ The finished app is in `app/out/PPSA94050`.
 - **[prospero-win](https://github.com/mpereiraesaa/prospero-win)** runs Windows programs on the PS5, on top of Wine.
 - **zlib, zstd and the LZMA SDK** unpack the download.
 
+## License
+
+This project's own code is under [GPL-3.0-or-later](LICENSE). The release also holds Wine, graphics drivers and other parts under their own licenses: its `THIRD_PARTY.md` and `LICENSES` folder list them, and `SOURCES.txt` says where their source is.
+
 ## Legal
 
-This is an unofficial fan project. It isn't affiliated with or endorsed by Velan Studios, Valve, Sony or Pirate Radio. The game's files aren't included: each player gets them from their own Steam account. Knockout City, its name and its artwork belong to Velan Studios.
+This is an unofficial fan project. It isn't affiliated with or endorsed by Velan Studios, Valve, Sony or Pirate Radio. The game's files aren't included: each player gets them from their own Steam account. Knockout City, its name and its artwork belong to Velan Studios. Rights holders can reach the maintainer by opening an issue.

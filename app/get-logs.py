@@ -10,14 +10,17 @@ from pathlib import Path
 
 ROOT = "/data/homebrew/PPSA94050/resources"
 PLACES = [f"{ROOT}/logs", f"{ROOT}/prefixes/knockout-city/drive_c/users/prospero/AppData/Local/KnockoutCity"]
-OUT = Path(__file__).resolve().parent / "logs"
+HERE = Path(__file__).resolve().parent
+OUT = HERE / "logs"
+# The PS5's address: PS5_HOST, or a file ps5-host.txt beside this one, which stays out of the repository.
+HOST = os.environ.get("PS5_HOST") or ((HERE / "ps5-host.txt").read_text().strip() if (HERE / "ps5-host.txt").is_file() else sys.exit("Set PS5_HOST to your PS5's address."))
 parser = argparse.ArgumentParser(); parser.add_argument("--wait", type=float, default=0)
 parser.add_argument("--play", type=float, default=0)
 args = parser.parse_args()
 
 
 def connect():
-    ftp = ftplib.FTP(); ftp.connect(os.environ.get("PS5_HOST", "172.30.0.212"), 2121, timeout=20); ftp.login()
+    ftp = ftplib.FTP(); ftp.connect(HOST, 2121, timeout=20); ftp.login()
     return ftp
 
 

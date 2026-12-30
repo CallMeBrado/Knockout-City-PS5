@@ -2,7 +2,8 @@
 ## Knockout City for PS5: this app's own additions
 
 - The start screen, the settings menu and the anonymous reports are this project's own code, under GPL-3.0-or-later
-  like the title they are part of. The menu and the reports come from ps5-port-kit (GPL-3.0-or-later).
+  like the title they are part of. Their source, and the scripts that build this app,
+  are at <https://github.com/CallMeBrado/Knockout-City-PS5>, under the tag of this version. The menu and the reports come from ps5-port-kit (GPL-3.0-or-later).
 - **DejaVu Sans**, drawn into the start screen's and the menu's letters (`LICENSES/DejaVu.txt`).
 - **zlib**'s inflate, by Jean-loup Gailly and Mark Adler (`LICENSES/zlib.txt`).
 - **Zstandard**'s decoder, by Meta Platforms and contributors, used under its BSD licence (`LICENSES/zstd.txt`).

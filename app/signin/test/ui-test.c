@@ -1,5 +1,6 @@
 /* The start screen without a console: presses buttons, plays the service, checks where it ends up, keeps pictures. */
 #include "../koc_net.h"
+#include "../koc_picture.h"
 #include "../koc_ui.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -16,13 +17,17 @@ static void picture(const char *name) { char p[300]; FILE *f; koc_ui_draw(&ui, p
 static void type(const char *text) { koc_ui_typed(&ui, text); }
 static int has(const char *file) { char p[300]; snprintf(p, sizeof(p), "%s/%s", folder, file); return !access(p, F_OK); }
 #define LIST "[{\"name\":\"RAVE\",\"ip\":\"203.0.113.9:23600\",\"region\":\"EU\",\"status\":\"online\",\"players\":0,\"maxPlayers\":24},{\"name\":\"KOCam\",\"ip\":\"203.0.113.8:23600\",\"region\":\"EU\",\"status\":\"offline\",\"players\":0,\"maxPlayers\":24},{\"name\":\"TCNS\",\"ip\":\"203.0.113.7:23600\",\"region\":\"NA\",\"status\":\"online\",\"players\":11,\"maxPlayers\":100}]"
-#define ARGS "-username=Player1 -backend=172.30.0.106:23600 -lang=en -log_level=info"
+#define ARGS "-username=Player1 -backend=192.168.1.50:23600 -lang=en -log_level=info"
 int main(int argc, char **argv)
 {
     char many[6000] = "[", one[300]; struct stat st;
     if (argc < 2) return 2;
+    setvbuf(stdout, NULL, _IONBF, 0);
     out = argv[1]; snprintf(folder, sizeof(folder), "%s/data", out); mkdir(folder, 0700); px = malloc(KOC_WIDTH * KOC_HEIGHT * 4); sky = malloc(KOC_WIDTH * KOC_HEIGHT * 4);
     char wipe[260]; snprintf(wipe, sizeof(wipe), "rm -f '%s'/*", folder); if (system(wipe)) return 2;
+
+    /* the picture was picked already */
+    char made[600]; snprintf(made, sizeof(made), "mkdir -p '%s/prefixes/knockout-city/drive_c/users/prospero/AppData/Local/KnockoutCity/save'", folder); if (system(made) || koc_picture_set(folder, KOC_PICTURE_FPS)) return 2;
 
     /* getting the game */
     KocDrive d[3] = { { "M.2 drive", "/mnt/ext1", 812000000000ull, 0 }, { "the PS5's own storage", "/data", 9400000000ull, 0 }, { "USB drive", "/mnt/usb0", 64000000000ull, 0 } }, got; KocImport im = { "192.168.1.35", "048217", 8080, "", 0, 0, 0, 0, 0, 0, 0, 0, "", 0 }; KocSteam st2; memset(&st2, 0, sizeof(st2));
@@ -66,10 +71,10 @@ int main(int argc, char **argv)
     koc_ui_not_kept(&ui); check("a start that couldn't be handed over", !ui.start[0] && ui.bad);
     koc_ui_open(&ui, folder, ARGS); koc_ui_pad(&ui, 0, now += 20); service(200, LIST); press(KOC_CROSS); service(401, "{}"); check("an ended login asks again", ui.screen == KOC_SCREEN_SIGN_IN && ui.bad && !has("koc-account.json")); picture("12-ended");
 
-    press(KOC_SQUARE); check("private server without an account", ui.screen == KOC_SCREEN_PRIVATE && !strcmp(ui.choices.address, "172.30.0.106:23600")); picture("13-private");
+    press(KOC_SQUARE); check("private server without an account", ui.screen == KOC_SCREEN_PRIVATE && !strcmp(ui.choices.address, "192.168.1.50:23600")); picture("13-private");
     press(KOC_SQUARE); type("nonsense address!"); check("an odd address is refused", ui.bad); press(KOC_SQUARE); type("192.168.1.20"); check("the usual port is added", !strcmp(ui.choices.address, "192.168.1.20:23600")); press(KOC_TRIANGLE); type("Me_2"); press(KOC_CROSS);
     check("private start options", !strcmp(ui.start, "-username=Me_2 -backend=192.168.1.20:23600 -lang=en -log_level=info")); koc_ui_open(&ui, folder, ARGS); check("and they are remembered", !strcmp(ui.choices.address, "192.168.1.20:23600") && !strcmp(ui.choices.player, "Me_2"));
-    koc_ui_open(&ui, "/nonexistent", "-backend=x"); press(KOC_SQUARE); check("no address yet", !ui.choices.address[0]); press(KOC_CROSS); check("so cross asks for it", ui.typing == KOC_TYPE_ADDRESS); type(NULL); press(KOC_CIRCLE);
+    koc_ui_open(&ui, "/nonexistent", "-backend=x"); check("no picture picked: asked first", ui.screen == KOC_SCREEN_PICTURE); press(KOC_CROSS); check("one that can't be kept doesn't stop you", ui.screen == KOC_SCREEN_SIGN_IN); press(KOC_SQUARE); check("no address yet", !ui.choices.address[0]); press(KOC_CROSS); check("so cross asks for it", ui.typing == KOC_TYPE_ADDRESS); type(NULL); press(KOC_CIRCLE);
     if (ui.waiting) service(200, LIST);
     press(KOC_TRIANGLE); type("123456"); service(200, "{\"username\":\"A\",\"authToken\":\"b\"}"); check("a full disk doesn't stop you", ui.screen == KOC_SCREEN_SERVERS && ui.bad);
     koc_ui_open(&ui, folder, ARGS); press(KOC_TRIANGLE); type("123456"); service(200, "{\"username\":\"City_Kid2\",\"authToken\":\"b\"}"); koc_ui_pad(&ui, 0, now += 20);

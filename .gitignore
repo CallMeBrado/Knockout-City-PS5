@@ -5,16 +5,9 @@
 !/.gitattributes
 !/README.md
 !/TELEMETRY.md
-!/Knockout City PS5.cmd
-!/koc_ps5.py
-!/work/
-/work/*
-!/work/*.py
-!/work/*.sh
-!/work/test-profile.txt
+!/LICENSE
 !/docs/
 /docs/*
-!/docs/*.md
 !/docs/images/
 !/app/
 /app/*
@@ -39,7 +32,6 @@
 !/app/port/
 !/app/portkit/
 !/app/title/THIRD_PARTY-knockout-city.md
-!/app/steam/
 # Never, wherever they are.
 __pycache__/
 *.log
@@ -51,3 +43,13 @@ __pycache__/
 koc-account.json
 koc-choices.json
 koc-start
+# Tools that only fit the maintainer's own setup.
+/app/play.py
+/app/first-launch.py
+/app/frame-report.py
+/app/check-profile.sh
+# Tests that have not kept up with the start screen.
+/app/signin/test/console.c
+/app/signin/test/console-test.py
+/app/signin/test/run-console.sh
+/app/signin/test/flatten.py

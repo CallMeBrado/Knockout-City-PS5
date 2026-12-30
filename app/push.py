@@ -2,14 +2,17 @@
 """Copies a folder to the PS5 over FTP: skips files already there with the right size, resumes partial ones,
 checks every size at the end, and marks programs executable (the console refuses them otherwise).
 
-  python push.py LOCAL_FOLDER /remote/folder [--host 172.30.0.212] [--jobs 3] [--overwrite]
+  python push.py LOCAL_FOLDER /remote/folder [--host ADDRESS] [--jobs 3] [--overwrite]
 """
 import argparse, ftplib, os, queue, sys, threading, time
 from pathlib import Path
 
+HERE = Path(__file__).resolve().parent
+# The PS5's address: --host, PS5_HOST, or a file ps5-host.txt beside this one, which stays out of the repository.
+KNOWN = os.environ.get("PS5_HOST") or ((HERE / "ps5-host.txt").read_text().strip() if (HERE / "ps5-host.txt").is_file() else None)
 parser = argparse.ArgumentParser()
 parser.add_argument("local"); parser.add_argument("remote")
-parser.add_argument("--host", default=os.environ.get("PS5_HOST", "172.30.0.212"))
+parser.add_argument("--host", default=KNOWN, required=not KNOWN)
 parser.add_argument("--port", type=int, default=2121)
 parser.add_argument("--jobs", type=int, default=3)
 parser.add_argument("--overwrite", action="store_true", help="send every file again, even if its size matches")
