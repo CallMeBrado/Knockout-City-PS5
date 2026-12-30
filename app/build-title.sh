@@ -135,7 +135,7 @@ change('PS5LOG_LOG("PW_WINE64 arguments refused: %s", game->app.arguments);', 'P
 change('PS5LOG_LOG("PW_WINE64 arguments words=%d line=%s", words, game->app.arguments);', 'PS5LOG_LOG("PW_WINE64 arguments words=%d from=%s", words, arguments == koc_line ? "start" : "profile");')
 open(p, 'w').write(s)
 p = 'tools/build_native_local.sh'; s = open(p).read()
-change('    wine/ps5/pw_wine_prx.c\n)', '    wine/ps5/pw_wine_prx.c\n    koc/koc_ps5.c koc/koc_ui.c koc/koc_api.c koc/koc_net.c koc/koc_qr_make.c\n    koc/koc_game.c koc/koc_import.c koc/koc_steam.c koc/koc_unpack.c koc/koc_inflate.c koc/koc_splash.c\n    koc/zlib_inflate.c koc/zlib_inftrees.c koc/zlib_inffast.c koc/zlib_adler32.c\n)')
+change('    wine/ps5/pw_wine_prx.c\n)', '    wine/ps5/pw_wine_prx.c\n    koc/koc_ps5.c koc/koc_ui.c koc/koc_api.c koc/koc_net.c koc/koc_qr_make.c\n    koc/koc_game.c koc/koc_picture.c koc/koc_import.c koc/koc_steam.c koc/koc_unpack.c koc/koc_inflate.c koc/koc_splash.c\n    koc/zlib_inflate.c koc/zlib_inftrees.c koc/zlib_inffast.c koc/zlib_adler32.c\n)')
 # Several at a time.
 change('    "${cc[@]}" -std=c11 "${common[@]}" -c "$root/$source" -o "$object"\n', '    [ "$(jobs -rp | wc -l)" -lt 10 ] || wait -n\n    "${cc[@]}" -std=c11 "${common[@]}" -c "$root/$source" -o "$object" & compiling+=($!)\n')
 change('    objects+=("$object")\ndone\n', '    objects+=("$object")\ndone\nfor one in "${compiling[@]}"; do wait "$one"; done\n')

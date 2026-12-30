@@ -13,7 +13,7 @@ enum { KOC_WIDTH = 1920, KOC_HEIGHT = 1080 };
 enum { KOC_UP = 0x10, KOC_RIGHT = 0x20, KOC_DOWN = 0x40, KOC_LEFT = 0x80, KOC_TRIANGLE = 0x1000, KOC_CIRCLE = 0x2000,
        KOC_CROSS = 0x4000, KOC_SQUARE = 0x8000 };
 
-typedef enum { KOC_SCREEN_GET, KOC_SCREEN_DRIVE, KOC_SCREEN_IMPORT, KOC_SCREEN_STEAM, KOC_SCREEN_SIGN_IN, KOC_SCREEN_NAME, KOC_SCREEN_SERVERS, KOC_SCREEN_PRIVATE, KOC_SCREEN_SIGN_OUT } KocScreen;
+typedef enum { KOC_SCREEN_GET, KOC_SCREEN_DRIVE, KOC_SCREEN_IMPORT, KOC_SCREEN_STEAM, KOC_SCREEN_PICTURE, KOC_SCREEN_SIGN_IN, KOC_SCREEN_NAME, KOC_SCREEN_SERVERS, KOC_SCREEN_PRIVATE, KOC_SCREEN_SIGN_OUT } KocScreen;
 typedef enum { KOC_ASK_NOTHING, KOC_ASK_SERVERS, KOC_ASK_LOGIN, KOC_ASK_REGISTER, KOC_ASK_KEY } KocAsk;
 typedef enum { KOC_TYPE_NOTHING, KOC_TYPE_CODE, KOC_TYPE_NAME, KOC_TYPE_ADDRESS, KOC_TYPE_PLAYER } KocType;
 
@@ -41,6 +41,7 @@ typedef struct {
     KocType typing;                     /* the caller opens the keyboard, then koc_ui_typed() */
     uint32_t held, repeat; uint64_t repeat_at, renew_at, now;
     int dirty, frame;
+    int picture, picture_later;         /* the highlighted one; asked for from the list of servers */
     int again;                          /* join the last server as soon as the list is there; any button stops it */
     /* Getting the game: the way, then the drive when there are several; both are shown until the game is there. */
     KocDrive drives[KOC_DRIVES_MAX]; int drive_count, drive, by_hand, sure;

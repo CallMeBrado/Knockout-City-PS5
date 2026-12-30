@@ -11,6 +11,10 @@
 !/work/*.py
 !/work/*.sh
 !/work/test-profile.txt
+!/docs/
+/docs/*
+!/docs/*.md
+!/docs/images/
 !/app/
 /app/*
 !/app/*.py

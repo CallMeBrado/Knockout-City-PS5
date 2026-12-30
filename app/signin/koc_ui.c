@@ -1,6 +1,7 @@
 #include "koc_ui.h"
 #include "koc_font.h"
 #include "koc_net.h"
+#include "koc_picture.h"
 #include "koc_qr.h"
 #include "koc_qr_make.h"
 #include <stdio.h>
@@ -21,6 +22,14 @@ static void go(KocUi *ui, KocScreen screen)
     ui->screen = screen; ui->note[0] = 0; ui->bad = 0; ui->dirty = 1;
     if (screen == KOC_SCREEN_SIGN_IN) { memset(ui->digits, 0, sizeof(ui->digits)); ui->cell = 0; }
     if (screen == KOC_SCREEN_SERVERS) ui->renew_at = 0;
+}
+
+/* Before the game first starts, and from the list of servers. */
+static void picked_picture(KocUi *ui)
+{
+    const int bad = koc_picture_set(ui->folder, (KocPicture)ui->picture);
+    go(ui, ui->account.name[0] ? KOC_SCREEN_SERVERS : KOC_SCREEN_SIGN_IN);
+    note(ui, bad, bad ? "Your picture choice couldn't be saved. You can set it in the game's video settings." : "Saved. You can change it any time in the game's video settings.");
 }
 
 /* ---- getting the game */
@@ -90,6 +99,7 @@ static void leave_get(KocUi *ui, int moving, int sure)
 
 static void have_game(KocUi *ui)
 {
+    if (!koc_picture_there(ui->folder)) { ui->picture_later = 0; go(ui, KOC_SCREEN_PICTURE); note(ui, 0, "The game is on your PS5."); return; }
     go(ui, ui->account.name[0] ? KOC_SCREEN_SERVERS : KOC_SCREEN_SIGN_IN);
     note(ui, 0, ui->account.name[0] ? "The game is on your PS5." : "The game is on your PS5. Sign in to play online.");
 }
@@ -155,6 +165,7 @@ void koc_ui_open(KocUi *ui, const char *folder, const char *args)
     if (!koc_plain_name(ui->choices.player, 3, 20)) snprintf(ui->choices.player, sizeof(ui->choices.player), "Player1");
     (void)koc_choices_load(folder, &ui->choices);
     go(ui, koc_account_load(folder, &ui->account) ? KOC_SCREEN_SIGN_IN : KOC_SCREEN_SERVERS);
+    if (!koc_picture_there(folder)) go(ui, KOC_SCREEN_PICTURE);
 }
 
 void koc_ui_again(KocUi *ui, int private_server)
@@ -199,6 +210,12 @@ static void pressed(KocUi *ui, uint32_t button)
     case KOC_SCREEN_STEAM:
         if (button == KOC_CIRCLE) leave_get(ui, ui->steam.phase == KOC_STEAM_LOADING, sure);
         break;
+    case KOC_SCREEN_PICTURE:
+        if (button == KOC_UP && ui->picture) ui->picture--;
+        if (button == KOC_DOWN && ui->picture + 1 < KOC_PICTURES) ui->picture++;
+        if (button == KOC_CROSS) picked_picture(ui);
+        if (button == KOC_CIRCLE && ui->picture_later) go(ui, KOC_SCREEN_SERVERS);
+        break;
     case KOC_SCREEN_SIGN_IN:
         if (button == KOC_LEFT && ui->cell) ui->cell--;
         if (button == KOC_RIGHT && ui->cell < 5) ui->cell++;
@@ -224,6 +241,7 @@ static void pressed(KocUi *ui, uint32_t button)
         if (button == KOC_UP && ui->row) ui->row--;
         if (button == KOC_DOWN && ui->row + 1 < rows(ui)) ui->row++;
         if (button == KOC_TRIANGLE) go(ui, KOC_SCREEN_SIGN_OUT);
+        if (button == KOC_CIRCLE) { ui->picture_later = 1; go(ui, KOC_SCREEN_PICTURE); }
         if (button == KOC_SQUARE) { ask(ui, KOC_ASK_SERVERS); ui->quiet = 0; }
         if (button == KOC_CROSS) {
             if (ui->row == ui->count) go(ui, KOC_SCREEN_PRIVATE);
@@ -615,6 +633,26 @@ static void draw_get(const KocUi *ui)
     }
 }
 
+static void draw_picture(const KocUi *ui)
+{
+    static const char *const kinds[KOC_PICTURES][3] = {
+        { "FPS", "1080p", "The smoothest: up to 120 frames per second. All settings on low." },
+        { "Performance", "1440p", "A sharper picture that stays close to 120. All settings on low." },
+        { "Quality", "4K", "The best picture, with better shadows, lighting and effects. Fewer frames per second." },
+    };
+    head("How should the game look?", NULL);
+    paragraph(&koc_body, MARGIN, 212, 1600, SOFT, ui->picture_later ? "This replaces the video settings you have now. It always starts in fullscreen." :
+              "It starts in fullscreen. 120 frames per second needs a TV with 120 Hz; others show 60.");
+    for (int i = 0; i < KOC_PICTURES; i++) {
+        int y = 316 + i * 182, here = i == ui->picture, w = KOC_WIDTH - 2 * MARGIN;
+        if (here) box(MARGIN - 5, y - 5, w + 10, 168, 24, ACCENT);
+        box(MARGIN, y, w, 158, 20, here ? PANEL_UP : PANEL);
+        write_at(&koc_strong, MARGIN + 44, y + 34, WHITE, kinds[i][0]);
+        write_at(&koc_small, MARGIN + 44, y + 86, SOFT, kinds[i][2]);
+        write_at(&koc_strong, MARGIN + w - 44 - width(&koc_strong, kinds[i][1]), y + 34, WHITE, kinds[i][1]);
+    }
+}
+
 static void draw_drives(const KocUi *ui)
 {
     int first = ui->drive >= ROWS ? ui->drive - ROWS + 1 : 0;
@@ -802,6 +840,7 @@ void koc_ui_draw(KocUi *ui, uint32_t *pixels, uint32_t *scenery)
     case KOC_SCREEN_DRIVE: draw_drives(ui); break;
     case KOC_SCREEN_IMPORT: draw_import(ui); break;
     case KOC_SCREEN_STEAM: draw_steam(ui); break;
+    case KOC_SCREEN_PICTURE: draw_picture(ui); break;
     case KOC_SCREEN_SIGN_IN: draw_sign_in(ui); break;
     case KOC_SCREEN_NAME: draw_name(ui); break;
     case KOC_SCREEN_SERVERS: draw_servers(ui); break;
@@ -828,9 +867,10 @@ void koc_ui_draw(KocUi *ui, uint32_t *pixels, uint32_t *scenery)
     case KOC_SCREEN_DRIVE: x = hint(x, KOC_CROSS, "Use this drive"); hint(x, KOC_CIRCLE, "Back"); break;
     case KOC_SCREEN_IMPORT: hint(x, KOC_CIRCLE, ui->import.active ? "Stop" : "Back"); break;
     case KOC_SCREEN_STEAM: hint(x, KOC_CIRCLE, ui->steam.phase == KOC_STEAM_LOADING ? "Stop" : "Back"); break;
+    case KOC_SCREEN_PICTURE: x = hint(x, KOC_CROSS, "Use this"); if (ui->picture_later) hint(x, KOC_CIRCLE, "Back"); break;
     case KOC_SCREEN_SIGN_IN: x = hint(x, KOC_CROSS, ui->cell == 5 || (ui->digits[ui->cell] && ui->digits[ui->cell + 1]) ? "Sign in" : "Next"); x = hint(x, KOC_CIRCLE, "Erase"); x = hint(x, KOC_TRIANGLE, "Use the keyboard"); hint(x, KOC_SQUARE, "Private server"); break;
     case KOC_SCREEN_NAME: x = hint(x, KOC_CROSS, ui->name[0] ? "Create my player" : "Type a name"); if (ui->name[0]) x = hint(x, KOC_TRIANGLE, "Change it"); hint(x, KOC_CIRCLE, "Back"); break;
-    case KOC_SCREEN_SERVERS: x = hint(x, KOC_CROSS, ui->row == ui->count ? "Open" : "Join"); x = hint(x, KOC_SQUARE, "Refresh"); hint(x, KOC_TRIANGLE, "Sign out"); break;
+    case KOC_SCREEN_SERVERS: x = hint(x, KOC_CROSS, ui->row == ui->count ? "Open" : "Join"); x = hint(x, KOC_SQUARE, "Refresh"); x = hint(x, KOC_CIRCLE, "Picture"); hint(x, KOC_TRIANGLE, "Sign out"); break;
     case KOC_SCREEN_PRIVATE: x = hint(x, KOC_CROSS, ui->choices.address[0] ? "Start the game" : "Enter the address"); x = hint(x, KOC_SQUARE, "Change address"); x = hint(x, KOC_TRIANGLE, "Change name"); hint(x, KOC_CIRCLE, "Back"); break;
     case KOC_SCREEN_SIGN_OUT: x = hint(x, KOC_CROSS, "Sign out"); hint(x, KOC_CIRCLE, "Keep me signed in"); break;
     }
