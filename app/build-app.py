@@ -95,8 +95,9 @@ for f in PE.iterdir():                   # and the rest of Wine's own programs: 
         extra += 1
 # The app's own layer between the game and the graphics driver: shorter delay and the frame counter (build-layer.sh).
 for folder in (system32, OUT / "win" / "wine" / "lib" / "wine" / "x86_64-windows"):
-    assert (folder / "vulkan-1.dll").is_file(), folder
-    shutil.copy(A / "out" / "layer" / "vulkan-1.dll", folder / "vulkan-1.dll")
+    for name in ("vulkan-1.dll", "xinput1_4.dll"):     # the second for the PlayStation icons
+        assert (folder / name).is_file(), folder
+        shutil.copy(A / "out" / "layer" / name, folder / name)
 for name in ("explorer.exe",):
     if not (windows / name).is_file():
         shutil.copy(PE / name, windows / name)
