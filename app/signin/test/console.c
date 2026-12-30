@@ -104,7 +104,8 @@ long ps5log_ps5_send(int s, const void *d, size_t n, int f) { (void)f; return se
 int ps5log_ps5_getsockopt(int s, int l, int o, void *v, socklen_t *n) { return getsockopt(s, l, o, v, n); }
 int ps5log_ps5_close(int s) { return close(s); }
 int ps5log_ps5_fcntl(int s, int c, ...) { va_list a; va_start(a, c); int f = va_arg(a, int); va_end(a); return fcntl(s, c, f); }
-int ps5log_ps5_poll(struct pollfd *p, unsigned long n, int t) { return poll(p, n, t); }
+/* One at a time, as on the console. */
+int ps5log_ps5_poll(struct pollfd *p, unsigned long n, int t) { if (n != 1) { errno = EINVAL; return -1; } return poll(p, n, t); }
 
 /* ---- screen, controller, keyboard ------------------------------------------------------------ */
 int pw_videoout_ps5_open(PwVideoOutPs5 *v) { (void)v; return getenv("KOC_TEST_NO_VIDEO") ? PW_ERR_STATE : PW_OK; }

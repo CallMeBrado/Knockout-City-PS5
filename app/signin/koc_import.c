@@ -34,6 +34,7 @@ static struct {
     char folder[KOC_FOLDER];
     uint64_t since, counted, last;  /* for the rate; when a file last moved */
     char stuck[120];                /* why the drive can't be used */
+    int seen[KOC_FILES];            /* this file was already looked at since the start */
     KocImport status;
 } server;
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
@@ -181,6 +182,9 @@ static int file(int s, const Request *r, uint8_t *block)
     snprintf(whole, sizeof(whole), "%s/%s", server.folder, name); snprintf(part, sizeof(part), "%s.part", whole); snprintf(note, sizeof(note), "%s.size", whole);
     if (!stat(whole, &info) && (uint64_t)info.st_size == size && koc_game_whole(whole, name)) return stands(s, size, 1);
     if (!stat(part, &info) && begun(note, size, 0) == size && (uint64_t)info.st_size <= size) have = (uint64_t)info.st_size;
+    /* After a power cut, the last piece may have its length but not its bytes: it comes again. */
+    if (have && !server.seen[koc_game_name(name)]) { uint64_t sure = have > PIECE_MAX ? have - PIECE_MAX : 0; have = truncate(part, (off_t)sure) ? 0 : sure; }
+    server.seen[koc_game_name(name)] = 1;
     if (!strcmp(r->method, "GET")) return stands(s, have, 0);
     if (!quantity(r->query, "from", &from) || !r->body || r->body > PIECE_MAX || from + r->body > size) return say(s, "400 Bad Request", "That piece doesn't fit the file.");
     if (from != have) { snprintf(full, sizeof(full), "{\"have\":%llu,\"message\":\"Going on from another place.\"}", (unsigned long long)have); reply(s, "409 Conflict", "application/json", full); return -1; }
@@ -288,8 +292,10 @@ static void *serve(void *unused)
     all[0].fd = server.listener;
     while (block != MAP_FAILED && !server.stop) {
         if (now_ms() >= again) { address(); again = now_ms() + 3000; }
-        for (int i = 0; i < count; i++) { all[i].events = POLLIN; all[i].revents = 0; }
-        if (ps5log_ps5_poll(all, (unsigned long)count, 200) < 0) { usleep(50000); continue; }
+        /* The console's poll takes one socket at a time. */
+        int any = 0;
+        for (int i = 0; i < count; i++) { all[i].events = POLLIN; all[i].revents = 0; if (ps5log_ps5_poll(&all[i], 1, 0) > 0) any = 1; else all[i].revents = 0; }
+        if (!any) usleep(20000);
         for (int i = count - 1; i > 0; i--) {
             if (!all[i].revents && now_ms() - came[i] < QUIET_MS) continue;
             if (all[i].revents & POLLIN) {
@@ -337,7 +343,11 @@ int koc_import_start(const KocDrive *drive)
         (void)ps5log_ps5_setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &on, sizeof(on));
         if (sceNetBind(s, (const struct sockaddr *)&at, sizeof(at)) < 0 || sceNetListen(s, 8) < 0) { ps5log_ps5_close(s); continue; }
         server.listener = s; server.status.port = port; server.status.failed = 0; address();
-        if (pthread_create(&server.thread, NULL, serve, NULL)) { ps5log_ps5_close(s); break; }
+        pthread_attr_t attributes; int status;
+        pthread_attr_init(&attributes); pthread_attr_setstacksize(&attributes, 256 << 10);     /* the console's own size is small */
+        status = pthread_create(&server.thread, &attributes, serve, NULL);
+        pthread_attr_destroy(&attributes);
+        if (status) { ps5log_ps5_close(s); break; }
         server.started = 1; return 0;
     }
     server.status.failed = 1; tell(1, "The import couldn't start. Check the PS5's network, then close the app and open it again.");

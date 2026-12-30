@@ -556,12 +556,19 @@ static int ask(uint64_t *code)
     for (at = m.body; next(&at, m.body + m.size, &f);) if (f.number == 1 && f.wire != 2) *code = f.value;
     say("steam list code result=%d have=%d", m.result, *code != 0);
     if (!*code) return m.result > OK ? m.result : ACCESS_DENIED;
-    /* That was all the sign-in was for: take it back, so it doesn't stay in the account's list of devices. */
-    memset(&body, 0, sizeof(body)); add_text(&body, 1, ticket); add_number(&body, 2, 1);
+    return OK;
+}
+
+/* The sign-in isn't needed any more: take it back, so it doesn't stay in the account's list of devices. After a stop
+ * it is still sent, only the answer isn't waited for. */
+static void take_back(void)
+{
+    Message m; Body body = { .size = 0 }; int status;
+    add_text(&body, 1, ticket); add_number(&body, 2, 1);
+    memset(&m, 0, sizeof(m));
     status = call(SERVICE_CALL, SERVICE_ANSWER, "Authentication.RevokeToken#1", &body, &m);
     say("steam sign-in taken back status=%d result=%d", status, status ? 0 : m.result);
     memset(&body, 0, sizeof(body)); if (!status) (void)send_message(LOG_OFF, NULL, &body, 0);
-    return OK;
 }
 
 /* ---- the list of the game's files ------------------------------------------------------------------------------ */
@@ -692,7 +699,11 @@ static int prepare(void)
         if ((status = connect_cm(servers[i]))) { say("steam server %d status=%d detail=%d", i + 1, status, koc_net_detail()); http_close(&web); continue; }
         result = logon(&cell);
         say("steam sign-in server=%d result=%d", i + 1, result);
-        if (result == OK) { phase(KOC_STEAM_PREPARING, ""); result = ask(&code); if (result != OK) say("steam asking result=%d", result); }
+        if (result == OK) {
+            phase(KOC_STEAM_PREPARING, ""); result = ask(&code);
+            if (result != OK) say("steam asking result=%d", result);
+            if (code || stopped() || i + 1 == count || (result > 0 && result != NO_CONNECTION && result != UNAVAILABLE && result != TRY_ANOTHER)) take_back();
+        }
         http_close(&web);
         if (code) break;
         if (result > 0 && result != NO_CONNECTION && result != UNAVAILABLE && result != TRY_ANOTHER) break;
@@ -787,8 +798,9 @@ static uint64_t begun(const char *part, const char *path, uint64_t size)
     if (file < 0) return 0;
     got = read(file, text, sizeof(text) - 1); (void)close(file);
     if (got <= 0 || stat(part, &info) || strtoull(text, &end, 10) != size) return 0;
-    safe = *end == ' ' ? strtoull(end, NULL, 10) : size;
-    return safe < (uint64_t)info.st_size ? safe : (uint64_t)info.st_size;
+    if (*end == ' ') { safe = strtoull(end, NULL, 10); return safe < (uint64_t)info.st_size ? safe : (uint64_t)info.st_size; }
+    /* The import's: after a power cut its last piece may have its length but not its bytes. */
+    return info.st_size > 64 << 20 ? (uint64_t)info.st_size - (64 << 20) : 0;
 }
 
 /* How it goes, for the screen. */

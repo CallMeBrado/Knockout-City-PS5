@@ -76,7 +76,7 @@ static long push(void *pointer, const void *data, size_t size)
     for (int waited = 0; (sent = koc_socket_write(link->socket, data, size, SLICE_MS)) == KOC_NET_TIMEOUT;) if (over(link, waited += SLICE_MS)) break;
     if (sent >= 0) return sent;
     link->timed_out |= sent == KOC_NET_TIMEOUT;
-    tls.set_errno(link->session, 5 /* EIO */);
+    tls.set_errno(link->session, sent == KOC_NET_TIMEOUT ? 4 /* EINTR: it can go on later */ : 5 /* EIO */);
     return -1;
 }
 
@@ -87,7 +87,7 @@ static long pull(void *pointer, void *data, size_t size)
     for (int waited = 0; (got = koc_socket_read(link->socket, data, size, SLICE_MS)) == KOC_NET_TIMEOUT;) if (over(link, waited += SLICE_MS)) break;
     if (got >= 0) return got;
     link->timed_out |= got == KOC_NET_TIMEOUT;
-    tls.set_errno(link->session, 5);
+    tls.set_errno(link->session, got == KOC_NET_TIMEOUT ? 4 : 5);
     return -1;
 }
 
@@ -128,6 +128,7 @@ end:
 
 long koc_link_read(KocLink *link, void *data, size_t size)
 {
+    link->timed_out = 0;
     for (;;) {
         long got = tls.recv(link->session, data, size);
         if (got >= 0) return got;
@@ -140,6 +141,7 @@ long koc_link_read(KocLink *link, void *data, size_t size)
 
 int koc_link_write(KocLink *link, const void *data, size_t size)
 {
+    link->timed_out = 0;
     for (const char *at = data; size;) {
         long sent = tls.send(link->session, at, size);
         if (sent > 0) { at += sent; size -= (size_t)sent; }
