@@ -8,6 +8,8 @@
  * 2. A frame counter in the top-left corner (a setting of the app's menu), and that menu's picture over the game: the
  *    title draws it (port/koc_port.c) and the layer copies it onto the frame.
  * 3. A line in the log every five seconds.
+ * 4. A small copy of a frame when the title asks for one (the anonymous reports, TELEMETRY.md). The graphics chip makes
+ *    it with the frame's own work, and nothing waits for it.
  *
  * Everything else goes straight to winevulkan.dll (build-layer.py writes the forwards).
  * Environment: PW_KOC_PACE=0 turns 1 off, PW_KOC_WARMUP=n leaves the first n frames alone. */
@@ -50,7 +52,8 @@ static struct {
     F(WaitForFences) F(ResetFences) F(CreateSemaphore) F(DestroySemaphore) F(CreateCommandPool) F(DestroyCommandPool) \
     F(AllocateCommandBuffers) F(BeginCommandBuffer) F(EndCommandBuffer) F(CmdPipelineBarrier) F(CmdCopyBufferToImage) \
     F(CreateBuffer) F(DestroyBuffer) F(GetBufferMemoryRequirements) F(AllocateMemory) F(FreeMemory) F(BindBufferMemory) \
-    F(MapMemory)
+    F(MapMemory) F(DestroyDevice) F(CreateImage) F(DestroyImage) F(GetImageMemoryRequirements) F(BindImageMemory) \
+    F(CmdBlitImage) F(CmdCopyImageToBuffer)
 #define F(name) PFN_vk##name name;
     DEVICE_FUNCTIONS(F)
 #undef F
@@ -84,6 +87,7 @@ struct chain {
     uint32_t *panel_pixels, panel_width, panel_height, panel_show;
     uint32_t panel_sequence, panel_slot, panel_used[IMAGES];  /* the slot + 1 that image's last frame read */
     int panel_failed;
+    int readable;                        /* its images can be copied from */
 };
 
 static SRWLOCK lock;
@@ -99,6 +103,18 @@ static int64_t frequency;
 static int show_counter, pacing = 1;
 static KocOverlay *overlay;                              /* the title's, or none */
 static uint32_t warmup = 300;
+/* The picture of the game for the title. It lives as long as the device: the title reads it at its own pace. */
+static struct {
+    VkDevice device;
+    int failed;
+    VkImage image;                                       /* the frame made small */
+    VkDeviceMemory image_memory;
+    VkBuffer buffer;                                     /* the same where the title can read it */
+    VkDeviceMemory memory;
+    uint32_t *pixels;
+    struct chain *pending;                               /* on its way with this chain's frame `index` */
+    uint32_t index, number, width, height;
+} shot;
 
 /* The pacing's decision, and the five-second line's sums. */
 static struct {
@@ -166,8 +182,18 @@ static void draw_counter(struct chain *c, uint32_t index)
                 if (font[text[k]][y / dot] >> (4 - x / dot) & 1) box[(size_t)(y + 2 * dot) * width + (2 + k * 6) * dot + x] = 0xffffffffu;
 }
 
+/* Tells the title that its picture is there, or that there is none. */
+static void shot_answer(int there)
+{
+    overlay->shot_width = there ? shot.width : 0; overlay->shot_height = there ? shot.height : 0;
+    __atomic_store_n(&overlay->shot_pixels, there ? (uint64_t)(uintptr_t)shot.pixels : 0, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&overlay->shot_done, shot.number, __ATOMIC_RELEASE);
+    shot.pending = 0;
+}
+
 static void drop_counter(struct chain *c)
 {
+    if (shot.pending == c) shot_answer(!vk.WaitForFences(c->device, 1, &c->done[shot.index], VK_TRUE, 1000000000ull));
     for (uint32_t i = 0; i < c->count; i++) {
         if (c->submitted[i]) vk.WaitForFences(c->device, 1, &c->done[i], VK_TRUE, 1000000000ull);
         if (c->done[i]) vk.DestroyFence(c->device, c->done[i], 0);
@@ -183,23 +209,32 @@ static void drop_counter(struct chain *c)
     memset(c->done, 0, sizeof(c->done)); memset(c->drawn, 0, sizeof(c->drawn)); memset(c->submitted, 0, sizeof(c->submitted));
 }
 
-static int make_buffer(struct chain *c, VkDeviceSize size, VkBuffer *made, VkDeviceMemory *memory_made, uint32_t **pixels)
+static int allocate(struct chain *c, const VkMemoryRequirements *need, VkMemoryPropertyFlags wanted, VkDeviceMemory *made)
 {
-    VkBufferCreateInfo buffer = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = size, .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT };
     VkPhysicalDeviceMemoryProperties memory;
-    VkMemoryRequirements need;
     PFN_vkGetPhysicalDeviceMemoryProperties properties =
         (PFN_vkGetPhysicalDeviceMemoryProperties)GetProcAddress(driver, "vkGetPhysicalDeviceMemoryProperties");
-    const VkMemoryPropertyFlags wanted = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
     uint32_t type = 0;
 
-    if (!properties || vk.CreateBuffer(c->device, &buffer, 0, made)) return 0;
-    vk.GetBufferMemoryRequirements(c->device, *made, &need);
+    if (!properties) return 0;
     properties(physical, &memory);
-    while (type < memory.memoryTypeCount && !((need.memoryTypeBits >> type & 1) && (memory.memoryTypes[type].propertyFlags & wanted) == wanted)) type++;
+    while (type < memory.memoryTypeCount && !((need->memoryTypeBits >> type & 1) && (memory.memoryTypes[type].propertyFlags & wanted) == wanted)) type++;
     if (type == memory.memoryTypeCount) return 0;
-    VkMemoryAllocateInfo allocate = { .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = need.size, .memoryTypeIndex = type };
-    return !vk.AllocateMemory(c->device, &allocate, 0, memory_made) && !vk.BindBufferMemory(c->device, *made, *memory_made, 0) &&
+    VkMemoryAllocateInfo info = { .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = need->size, .memoryTypeIndex = type };
+    return !vk.AllocateMemory(c->device, &info, 0, made);
+}
+
+static int make_buffer(struct chain *c, VkDeviceSize size, VkBufferUsageFlags usage, VkBuffer *made, VkDeviceMemory *memory_made, uint32_t **pixels)
+{
+    VkBufferCreateInfo buffer = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = size, .usage = usage };
+    VkMemoryRequirements need;
+    const VkMemoryPropertyFlags wanted = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+
+    if (vk.CreateBuffer(c->device, &buffer, 0, made)) return 0;
+    vk.GetBufferMemoryRequirements(c->device, *made, &need);
+    /* What the title reads back is best in cached memory. */
+    return ((usage == VK_BUFFER_USAGE_TRANSFER_DST_BIT && allocate(c, &need, wanted | VK_MEMORY_PROPERTY_HOST_CACHED_BIT, memory_made)) ||
+            allocate(c, &need, wanted, memory_made)) && !vk.BindBufferMemory(c->device, *made, *memory_made, 0) &&
            !vk.MapMemory(c->device, *memory_made, 0, VK_WHOLE_SIZE, 0, (void **)pixels);
 }
 
@@ -211,7 +246,7 @@ static int make_counter(struct chain *c, uint32_t family)
     VkCommandBufferAllocateInfo commands = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = c->pool,
                                              .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = c->count };
     if (vk.AllocateCommandBuffers(c->device, &commands, c->command) ||
-        !make_buffer(c, (VkDeviceSize)IMAGES * BOX_W * BOX_H * c->dot * c->dot * 4, &c->buffer, &c->memory, &c->pixels)) return 0;
+        !make_buffer(c, (VkDeviceSize)IMAGES * BOX_W * BOX_H * c->dot * c->dot * 4, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, &c->buffer, &c->memory, &c->pixels)) return 0;
     for (uint32_t i = 0; i < c->count; i++) {
         VkSemaphoreCreateInfo semaphore = { .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
         VkFenceCreateInfo fence = { .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO };
@@ -243,7 +278,7 @@ static int take_panel(struct chain *c)
         const uint32_t w = overlay->width, h = overlay->height, s = c->scale, slot = !c->panel_slot;
         const uint32_t *from = (const uint32_t *)(uintptr_t)overlay->pixels;
         if (!from || !w || !h || w > KOC_PANEL_WIDTH || h > KOC_PANEL_HEIGHT || w * s > c->width || h * s > c->height) return 0;
-        if (!c->panel && !make_buffer(c, 2 * room, &c->panel, &c->panel_memory, &c->panel_pixels)) { c->panel_failed = 1; return 0; }
+        if (!c->panel && !make_buffer(c, 2 * room, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, &c->panel, &c->panel_memory, &c->panel_pixels)) { c->panel_failed = 1; return 0; }
         for (uint32_t i = 0; i < c->count; i++)
             if (c->submitted[i] && c->panel_used[i] == slot + 1 && vk.WaitForFences(c->device, 1, &c->done[i], VK_TRUE, 1000000000ull)) return 0;
         uint32_t *to = c->panel_pixels + (size_t)slot * (room / 4);
@@ -257,6 +292,101 @@ static int take_panel(struct chain *c)
     }
     c->panel_show = show;
     return c->panel_width != 0;
+}
+
+/* --- The picture of the game ------------------------------------------------------------------------- */
+static void shot_drop(void)
+{
+    if (shot.buffer) vk.DestroyBuffer(shot.device, shot.buffer, 0);
+    if (shot.memory) vk.FreeMemory(shot.device, shot.memory, 0);
+    if (shot.image) vk.DestroyImage(shot.device, shot.image, 0);
+    if (shot.image_memory) vk.FreeMemory(shot.device, shot.image_memory, 0);
+    shot.buffer = 0; shot.memory = 0; shot.image = 0; shot.image_memory = 0; shot.pixels = 0;
+}
+
+static int shot_make(struct chain *c)
+{
+    PFN_vkGetPhysicalDeviceFormatProperties formats =
+        (PFN_vkGetPhysicalDeviceFormatProperties)GetProcAddress(driver, "vkGetPhysicalDeviceFormatProperties");
+    PFN_vkGetPhysicalDeviceQueueFamilyProperties families =
+        (PFN_vkGetPhysicalDeviceQueueFamilyProperties)GetProcAddress(driver, "vkGetPhysicalDeviceQueueFamilyProperties");
+    /* Of the same kind, so that the colours come out as they are on the screen. */
+    const int srgb = c->format == VK_FORMAT_B8G8R8A8_SRGB || c->format == VK_FORMAT_R8G8B8A8_SRGB || c->format == VK_FORMAT_A8B8G8R8_SRGB_PACK32;
+    VkImageCreateInfo image = { .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D,
+        .format = srgb ? VK_FORMAT_B8G8R8A8_SRGB : VK_FORMAT_B8G8R8A8_UNORM, .extent = { KOC_SHOT_WIDTH, KOC_SHOT_HEIGHT, 1 },
+        .mipLevels = 1, .arrayLayers = 1, .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL,
+        .usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT };
+    const VkFormatFeatureFlags from = VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+    VkQueueFamilyProperties family[8];
+    VkFormatProperties screen, small;
+    VkMemoryRequirements need;
+    uint32_t count = 8;
+
+    if (!formats || !families) return 0;
+    formats(physical, c->format, &screen); formats(physical, image.format, &small);
+    families(physical, &count, family);
+    if ((screen.optimalTilingFeatures & from) != from || !(small.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_DST_BIT) ||
+        queues[0].family >= count || !(family[queues[0].family].queueFlags & VK_QUEUE_GRAPHICS_BIT)) return 0;
+    if (vk.CreateImage(c->device, &image, 0, &shot.image)) return 0;
+    vk.GetImageMemoryRequirements(c->device, shot.image, &need);
+    return allocate(c, &need, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, &shot.image_memory) &&
+           !vk.BindImageMemory(c->device, shot.image, shot.image_memory, 0) &&
+           make_buffer(c, (VkDeviceSize)KOC_SHOT_WIDTH * KOC_SHOT_HEIGHT * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT, &shot.buffer, &shot.memory, &shot.pixels);
+}
+
+static int shot_wanted(const struct chain *c)
+{
+    return overlay && c->readable && !shot.pending &&
+           __atomic_load_n(&overlay->shot_want, __ATOMIC_ACQUIRE) != __atomic_load_n(&overlay->shot_done, __ATOMIC_RELAXED);
+}
+
+/* 1 when this frame can be copied; otherwise the title is told that there is no picture. */
+static int shot_ready(struct chain *c)
+{
+    shot.number = __atomic_load_n(&overlay->shot_want, __ATOMIC_ACQUIRE);
+    if (shot.device != c->device) {
+        memset(&shot, 0, sizeof(shot)); shot.number = overlay->shot_want; shot.device = c->device;
+        shot.failed = !shot_make(c);
+        if (shot.failed) shot_drop();
+        struct text t = { .n = 0 };
+        put(&t, shot.failed ? "koc-layer: no pictures for the reports" : "koc-layer: pictures for the reports are ready"); say(&t);
+    }
+    if (shot.failed) { shot_answer(0); return 0; }
+    shot.width = KOC_SHOT_WIDTH; shot.height = (uint32_t)((uint64_t)KOC_SHOT_WIDTH * c->height / c->width);
+    if (shot.height > KOC_SHOT_HEIGHT) { shot.height = KOC_SHOT_HEIGHT; shot.width = (uint32_t)((uint64_t)KOC_SHOT_HEIGHT * c->width / c->height); }
+    if (shot.width > c->width || shot.height > c->height) { shot.width = c->width; shot.height = c->height; }
+    if (!shot.width || !shot.height) { shot_answer(0); return 0; }
+    return 1;
+}
+
+/* The game's frame, before the counter and the menu are on it. It is left as it was found. */
+static void shot_copy(struct chain *c, VkCommandBuffer command, VkImage frame)
+{
+    VkImageMemoryBarrier barrier[2] = {
+        { .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT,
+          .oldLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, .newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+          .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .image = frame,
+          .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 } },
+        { .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+          .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED, .newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+          .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .image = shot.image,
+          .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 } } };
+    VkImageBlit blit = { .srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
+        .srcOffsets = { { 0, 0, 0 }, { (int32_t)c->width, (int32_t)c->height, 1 } }, .dstOffsets = { { 0, 0, 0 }, { (int32_t)shot.width, (int32_t)shot.height, 1 } } };
+    VkBufferImageCopy copy = { .imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .imageExtent = { shot.width, shot.height, 1 } };
+    VkBufferMemoryBarrier readable = { .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+        .dstAccessMask = VK_ACCESS_HOST_READ_BIT, .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .buffer = shot.buffer, .size = VK_WHOLE_SIZE };
+
+    vk.CmdPipelineBarrier(command, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, 0, 0, 0, 2, barrier);
+    vk.CmdBlitImage(command, frame, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, shot.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, VK_FILTER_LINEAR);
+    barrier[0].srcAccessMask = 0; barrier[0].dstAccessMask = 0;
+    barrier[0].oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL; barrier[0].newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+    barrier[1].srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT; barrier[1].dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+    barrier[1].oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL; barrier[1].newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    vk.CmdPipelineBarrier(command, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, 0, 0, 0, 2, barrier);
+    vk.CmdCopyImageToBuffer(command, shot.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, shot.buffer, 1, &copy);
+    vk.CmdPipelineBarrier(command, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 0, 0, 1, &readable, 0, 0);
 }
 
 /* Copies the counter and the menu onto the image after the game's own work; 1 when the present must wait for it. */
@@ -281,13 +411,16 @@ static int add_counter(struct chain *c, VkQueue queue, const VkPresentInfoKHR *i
         if (vk.WaitForFences(c->device, 1, &c->done[index], VK_TRUE, 1000000000ull)) return 0;
         vk.ResetFences(c->device, 1, &c->done[index]);
         c->submitted[index] = 0;
+        if (shot.pending == c && shot.index == index) shot_answer(1);
     }
     const int panel = take_panel(c);
     c->panel_used[index] = panel ? c->panel_slot + 1 : 0;
-    if (!panel && !counter) return 0;
+    const int picture = shot_wanted(c) && shot_ready(c);
+    if (!panel && !counter && !picture) return 0;
     if (counter) draw_counter(c, index);
     if (vk.BeginCommandBuffer(command, &begin)) return 0;
-    vk.CmdPipelineBarrier(command, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, 0, 0, 0, 1, &barrier);
+    if (picture) shot_copy(c, command, c->image[index]);
+    if (panel || counter) vk.CmdPipelineBarrier(command, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, 0, 0, 0, 1, &barrier);
     if (panel) {
         VkBufferImageCopy menu = { .bufferOffset = (VkDeviceSize)c->panel_slot * KOC_PANEL_WIDTH * KOC_PANEL_HEIGHT * 4 * c->scale * c->scale,
             .imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 }, .imageExtent = { c->panel_width, c->panel_height, 1 },
@@ -297,11 +430,12 @@ static int add_counter(struct chain *c, VkQueue queue, const VkPresentInfoKHR *i
     if (counter) vk.CmdCopyBufferToImage(command, c->buffer, c->image[index], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
     barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT; barrier.dstAccessMask = 0;
     barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL; barrier.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
-    vk.CmdPipelineBarrier(command, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, 0, 0, 0, 1, &barrier);
+    if (panel || counter) vk.CmdPipelineBarrier(command, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, 0, 0, 0, 1, &barrier);
     if (vk.EndCommandBuffer(command)) return 0;
     for (int i = 0; i < 8; i++) stages[i] = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
     if (vk.QueueSubmit(queue, 1, &submit, c->done[index])) return 0;
     c->submitted[index] = 1;
+    if (picture) { shot.pending = c; shot.index = index; }
     return 1;
 }
 
@@ -440,7 +574,8 @@ EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkQueuePresentKHR(VkQueue queue, const VkP
     struct chain *c = info->swapchainCount == 1 ? find(info->pSwapchains[0]) : 0;
     present_queue = queue;
     const int counter = overlay ? (int)__atomic_load_n(&overlay->show_fps, __ATOMIC_ACQUIRE) : show_counter;
-    if (c && c->counter && (counter || (overlay && __atomic_load_n(&overlay->show, __ATOMIC_ACQUIRE))) &&
+    if (shot.pending && !vk.WaitForFences(shot.device, 1, &shot.pending->done[shot.index], VK_TRUE, 0)) shot_answer(1);
+    if (c && c->counter && (counter || shot_wanted(c) || (overlay && __atomic_load_n(&overlay->show, __ATOMIC_ACQUIRE))) &&
         add_counter(c, queue, info, info->pImageIndices[0], counter)) {
         present.waitSemaphoreCount = 1;
         present.pWaitSemaphores = &c->drawn[info->pImageIndices[0]];
@@ -483,6 +618,8 @@ EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkCreateSwapchainKHR(VkDevice device, cons
                   info->imageExtent.width >= (BOX_X + BOX_W) * dot && info->imageExtent.height >= (BOX_Y + BOX_H) * dot &&
                   !capabilities(physical, info->surface, &can) && (can.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT);
     if (counter) changed.imageUsage |= VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    const int readable = counter && overlay && (can.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
+    if (readable) changed.imageUsage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
 
     AcquireSRWLockExclusive(&lock);
     VkResult result = vk.CreateSwapchainKHR(device, &changed, allocator, swapchain);
@@ -497,7 +634,7 @@ EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkCreateSwapchainKHR(VkDevice device, cons
                 vk.CreateFence(device, &fence, 0, &c->acquired) == VK_SUCCESS) {
                 c->handle = *swapchain;
                 c->black = black_of(info->imageFormat);
-                c->counter = counter;
+                c->counter = counter; c->readable = readable;
                 c->dot = dot;
                 c->format = info->imageFormat; c->width = info->imageExtent.width; c->height = info->imageExtent.height;
                 c->scale = koc_overlay_scale(c->height);
@@ -509,7 +646,8 @@ EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkCreateSwapchainKHR(VkDevice device, cons
         put(&t, "koc-layer: swapchain "); number(&t, info->imageExtent.width); put(&t, "x"); number(&t, info->imageExtent.height);
         put(&t, " asked="); number(&t, info->minImageCount); put(&t, " images="); number(&t, c && c->handle ? c->count : 0);
         put(&t, " present_mode="); number(&t, info->presentMode); put(&t, " format="); number(&t, info->imageFormat);
-        put(&t, " pacing="); number(&t, (uint64_t)pacing); put(&t, " counter="); number(&t, c && c->counter); say(&t);
+        put(&t, " pacing="); number(&t, (uint64_t)pacing); put(&t, " counter="); number(&t, c && c->counter);
+        put(&t, " readable="); number(&t, c && c->readable); say(&t);
     }
     ReleaseSRWLockExclusive(&lock);
     return result;
@@ -526,6 +664,19 @@ EXPORT VKAPI_ATTR void VKAPI_CALL vkDestroySwapchainKHR(VkDevice device, VkSwapc
     }
     ReleaseSRWLockExclusive(&lock);
     vk.DestroySwapchainKHR(device, swapchain, allocator);
+}
+
+EXPORT VKAPI_ATTR void VKAPI_CALL vkDestroyDevice(VkDevice device, const VkAllocationCallbacks *allocator)
+{
+    AcquireSRWLockExclusive(&lock);
+    if (device && shot.device == device) {
+        shot_answer(0);
+        /* The title may be in the middle of a picture: a moment at most. */
+        for (const int64_t from = now(); __atomic_load_n(&overlay->shot_reading, __ATOMIC_SEQ_CST) && now() - from < seconds(0.2);) __builtin_ia32_pause();
+        shot_drop(); memset(&shot, 0, sizeof(shot));
+    }
+    ReleaseSRWLockExclusive(&lock);
+    if (vk.DestroyDevice) vk.DestroyDevice(device, allocator);
 }
 
 static void remember(VkQueue queue, uint32_t family)
@@ -562,7 +713,8 @@ EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkCreateDevice(VkPhysicalDevice device, co
 static PFN_vkVoidFunction mine(const char *name)
 {
     static const struct { const char *name; void *function; } list[] = {
-        { "vkCreateDevice", (void *)vkCreateDevice }, { "vkGetDeviceQueue", (void *)vkGetDeviceQueue },
+        { "vkCreateDevice", (void *)vkCreateDevice }, { "vkDestroyDevice", (void *)vkDestroyDevice },
+        { "vkGetDeviceQueue", (void *)vkGetDeviceQueue },
         { "vkGetDeviceQueue2", (void *)vkGetDeviceQueue2 }, { "vkCreateSwapchainKHR", (void *)vkCreateSwapchainKHR },
         { "vkDestroySwapchainKHR", (void *)vkDestroySwapchainKHR }, { "vkAcquireNextImageKHR", (void *)vkAcquireNextImageKHR },
         { "vkAcquireNextImage2KHR", (void *)vkAcquireNextImage2KHR }, { "vkQueuePresentKHR", (void *)vkQueuePresentKHR } };

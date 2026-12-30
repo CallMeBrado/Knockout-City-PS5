@@ -10,6 +10,7 @@
 #include <unistd.h>
 char ps5kit_update_latest[24] = "1.0.1", ps5kit_update_notes[2600] = "- Made-up notes for this picture\n- A second line";
 volatile unsigned ps5kit_update_state = PS5KIT_UPDATE_CURRENT, ps5kit_update_seq;
+Ps5kitThumbnail ps5kit_thumbnail;
 volatile uint64_t ps5kit_telemetry_frames; volatile double ps5kit_telemetry_fps;
 static Ps5kitTelemetryConfig used; static int notice;
 void ps5kit_telemetry_check_update(void) {}
@@ -34,7 +35,7 @@ int main(int argc, char **argv)
     char file[300];
     assert(argc > 1); out = argv[1];
     koc_port_begin(out); o = (KocOverlay *)(uintptr_t)strtoull(getenv("PW_KOC_OVERLAY"), NULL, 16);
-    assert(o->magic == KOC_OVERLAY_MAGIC && o->show_fps == 1 && used.enabled() && !used.live_allowed());
+    assert(o->magic == KOC_OVERLAY_MAGIC && o->show_fps == 1 && used.enabled() && !used.live_allowed);
     o->screen_width = 1920; o->screen_height = 1080; o->fps = 118;
     char line[160]; used.detail(line, sizeof(line)); assert(!strcmp(line, "118 fps, 1920x1080"));
     assert(!tick(0, 100) && !tick(0x100000, 2000) && !o->show);         /* holding the touch pad does nothing */

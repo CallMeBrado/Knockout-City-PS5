@@ -192,8 +192,6 @@ change('    objects+=("$object")\ndone\n', '    objects+=("$object")\ndone\nfor 
 open(p, 'w').write(s)
 PY
 rm -rf koc; mkdir koc; cp "$APP"/signin/*.c "$APP"/signin/*.h "$APP"/port/*.c "$APP"/port/*.h koc/; cp -r "$APP/portkit" koc/portkit; cp -r "$APP/portkit/ps5kit" koc/ps5kit
-# No live pictures from an online game: room for tiny ones instead of 8 MB.
-sed -i 's/LIVE_MAX_W = 1280, LIVE_MAX_H = 720/LIVE_MAX_W = 32, LIVE_MAX_H = 18/' koc/portkit/telemetry.c; grep -q 'LIVE_MAX_W = 32' koc/portkit/telemetry.c
 for one in telemetry ui settings jpeg_encode; do
     { printf '#pragma clang diagnostic ignored "-Weverything"\n'; [ $one != telemetry ] || printf '#include "kit-net.h"\n'; printf '#include "portkit/%s.c"\n' $one; } > koc/koc_kit_${one%_encode}.c
 done

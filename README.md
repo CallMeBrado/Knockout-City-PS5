@@ -101,7 +101,7 @@ Hold **L3 and R3** together in the game, or press **OPTIONS** on the start scree
 | **Restart the game** | Starts it again and joins the same server |
 | **Change server** | Goes back to the server list |
 | **FPS counter** | Shows or hides the counter |
-| **Send anonymous logs** | On by default. See [TELEMETRY.md](TELEMETRY.md) |
+| **Send anonymous logs** | On by default. Logs and pictures of the game. See [TELEMETRY.md](TELEMETRY.md) |
 | **Notifications** | Messages from the maintainer |
 | **Updates** | Shows whether there is a newer version |
 
@@ -117,7 +117,7 @@ Hold **L3 and R3** together in the game, or press **OPTIONS** on the start scree
 
 ## Privacy
 
-- **Anonymous logs are on by default** and help to fix problems. [TELEMETRY.md](TELEMETRY.md) lists everything they hold and how to turn them off.
+- **Anonymous logs are on by default** and help to fix problems. They include small pictures of the game, which can show player names. [TELEMETRY.md](TELEMETRY.md) lists everything they hold and how to turn them off.
 - The Steam sign-in is used once for the download. It isn't saved, and the app removes itself from your Steam devices afterwards.
 - Your Pirate Radio sign-in is saved only on your PS5. **Sign out** on the server list removes it.
 

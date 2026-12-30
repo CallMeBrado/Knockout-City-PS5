@@ -7,6 +7,7 @@
 #include "ps5kit/pad.h"
 #include "ps5kit/telemetry.h"
 #include <fcntl.h>
+#include <immintrin.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -81,7 +82,7 @@ static void load(const char *from, int game)
     if (game) defs[n++] = (Ps5kitSettingDef){ .key = "servers", .label = "Change server", .kind = PS5KIT_SETTING_ACTION, .names = go,
                                     .note = "Closes the game and goes to the start screen" };
     defs[n++] = ps5kit_setting_fps_counter;
-    defs[n] = ps5kit_setting_anonymous_logs; defs[n++].note = "Helps to fix problems. No names or sign-ins are sent";
+    defs[n] = ps5kit_setting_anonymous_logs; defs[n++].note = "Logs and pictures of the game, to fix problems";
     defs[n] = ps5kit_setting_notifications; defs[n++].note = "Messages about updates and problems";
     ps5kit_settings_init(&settings, defs, n);
     ps5kit_settings_load(&settings, SETTINGS);
@@ -247,9 +248,61 @@ static void flush(void)
 static void *writer(void *unused) { (void)unused; for (;;) { flush(); usleep(1000000); } return NULL; }
 
 static bool wanted(void) { return atomic_load(&logs_on) != 0; }
-/* The game is always online, with other players' names on the screen: no live pictures, and no screenshots either (the
- * kit sends none unless it is handed one). */
-static bool no_pictures(void) { return false; }
+
+/* Out of the graphics driver's memory, which may be slow to read any other way. */
+__attribute__((target("sse4.1"))) static void copy_out(uint32_t *to, const uint32_t *from, size_t pixels)
+{
+    for (size_t i = 0; i < pixels; i += 4) _mm_store_si128((__m128i *)(void *)(to + i), _mm_stream_load_si128((__m128i *)(uintptr_t)(from + i)));
+}
+
+/* Hands the kit a picture of the game when it wants one, for a screenshot or the live view. The layer lets the graphics
+ * chip make it; reading and shrinking happen here, so the game's own threads never wait. */
+static void *pictures(void *unused)
+{
+    static _Alignas(64) uint32_t picture[KOC_SHOT_WIDTH * KOC_SHOT_HEIGHT];
+    Ps5kitThumbnail *const thumb = &ps5kit_thumbnail;
+    uint32_t number = 0, idle = 0;
+    (void)unused;
+    for (;;) {
+        uint32_t width, height;
+        const uint32_t *from;
+        if (!__atomic_load_n(&thumb->requested, __ATOMIC_ACQUIRE) || __atomic_load_n(&thumb->ready, __ATOMIC_ACQUIRE)) {
+            usleep(idle < 500 ? 2000 : 50000); if (idle < 500) idle++;
+            continue;
+        }
+        idle = 0;
+        if (__atomic_load_n(&overlay.shot_done, __ATOMIC_ACQUIRE) == number) __atomic_store_n(&overlay.shot_want, ++number, __ATOMIC_RELEASE);
+        while (__atomic_load_n(&overlay.shot_done, __ATOMIC_ACQUIRE) != number && __atomic_load_n(&thumb->requested, __ATOMIC_ACQUIRE)) usleep(1000);
+        if (__atomic_load_n(&overlay.shot_done, __ATOMIC_ACQUIRE) != number) continue;    /* no frame came: the kit gave up */
+        width = overlay.shot_width; height = overlay.shot_height;
+        __atomic_store_n(&overlay.shot_reading, 1, __ATOMIC_SEQ_CST);
+        from = (const uint32_t *)(uintptr_t)__atomic_load_n(&overlay.shot_pixels, __ATOMIC_SEQ_CST);
+        if (!from || !width || !height || width > KOC_SHOT_WIDTH || height > KOC_SHOT_HEIGHT) from = NULL;
+        else copy_out(picture, from, (size_t)width * height);
+        __atomic_store_n(&overlay.shot_reading, 0, __ATOMIC_SEQ_CST);
+        if (!from) { usleep(1000000); continue; }
+        if (__atomic_load_n(&thumb->want_raw, __ATOMIC_ACQUIRE)) {
+            thumb->raw = (const unsigned char *)picture; thumb->raw_w = width; thumb->raw_h = height; thumb->raw_bgra = 1;
+        } else {
+            uint32_t w = PS5KIT_THUMB_MAX_W, h = w * height / width;
+            if (h > PS5KIT_THUMB_MAX_H) { h = PS5KIT_THUMB_MAX_H; w = h * width / height; }
+            if (w > width || h > height) { w = width; h = height; }
+            for (uint32_t y = 0; y < h; y++)
+                for (uint32_t x = 0; x < w; x++) {
+                    const uint32_t x0 = x * width / w, x1 = (x + 1) * width / w, y0 = y * height / h, y1 = (y + 1) * height / h, n = (x1 - x0) * (y1 - y0);
+                    uint32_t r = 0, g = 0, b = 0;
+                    unsigned char *out = thumb->rgb + ((size_t)y * w + x) * 3;
+                    for (uint32_t v = y0; v < y1; v++)
+                        for (uint32_t u = x0; u < x1; u++) { const uint32_t p = picture[v * width + u]; r += p >> 16 & 255; g += p >> 8 & 255; b += p & 255; }
+                    out[0] = (unsigned char)(r / n); out[1] = (unsigned char)(g / n); out[2] = (unsigned char)(b / n);
+                }
+            thumb->width = w; thumb->height = h;
+        }
+        if (__atomic_load_n(&thumb->requested, __ATOMIC_ACQUIRE)) __atomic_store_n(&thumb->ready, 1, __ATOMIC_RELEASE);
+    }
+    return NULL;
+}
+
 static void detail(char *out, size_t size)
 {
     snprintf(out, size, "%u fps, %ux%u", (unsigned)overlay.fps, (unsigned)overlay.screen_width, (unsigned)overlay.screen_height);
@@ -276,11 +329,12 @@ void koc_port_begin(const char *from)
     memset(&account, 0, sizeof(account)); memset(&choices, 0, sizeof(choices));
     (void)unlink(REPORT);
     ps5kit_telemetry_configure(&(Ps5kitTelemetryConfig){ .project = "knockout-city-ps5", .version = KOC_VERSION, .data_dir = DATA,
-                                                          .enabled = wanted, .live_allowed = no_pictures, .detail = detail });
+                                                          .enabled = wanted, .detail = detail });
     ps5kit_telemetry_set_log(REPORT);
     ps5kit_telemetry_set_gpu("PS5", 0, 0);
     pthread_mutex_lock(&lock); began = 1; pthread_mutex_unlock(&lock);
     if (!pthread_create(&thread, NULL, writer, NULL)) pthread_detach(thread);
+    if (!pthread_create(&thread, NULL, pictures, NULL)) pthread_detach(thread);
 }
 
 void koc_port_end(int expected)
