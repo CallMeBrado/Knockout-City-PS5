@@ -10,6 +10,9 @@ enum { ROWS = 6, FIRST_REPEAT_MS = 380, REPEAT_MS = 90, RENEW_MS = 30000 };
 
 /* ---- what the buttons do --------------------------------------------------------------------- */
 
+/* The text, or as much of it as there is room for. */
+static void keep(char *to, size_t size, const char *text) { size_t n = strlen(text); if (n >= size) n = size - 1; memcpy(to, text, n); to[n] = 0; }
+
 static void note(KocUi *ui, int bad, const char *text) { snprintf(ui->note, sizeof(ui->note), "%s", text); ui->bad = bad; ui->dirty = 1; }
 
 static void go(KocUi *ui, KocScreen screen)
@@ -276,14 +279,14 @@ void koc_ui_typed(KocUi *ui, const char *typed)
         memcpy(ui->digits, digits, 6); ui->cell = 5; sign_in(ui);
     } else if (what == KOC_TYPE_NAME) {
         if (!koc_plain_name(text, 3, 16) || strchr(text, '-')) { note(ui, 1, "Use 3 to 16 letters, numbers or underscores."); return; }
-        snprintf(ui->name, sizeof(ui->name), "%s", text); ui->note[0] = 0;
+        keep(ui->name, sizeof(ui->name), text); ui->note[0] = 0;
     } else if (what == KOC_TYPE_ADDRESS) {
         if (!strchr(text, ':') && n + 7 < sizeof(text)) strcat(text, ":23600");
         if (strlen(text) >= sizeof(ui->choices.address) || !koc_plain_address(text)) { note(ui, 1, "That isn't an address. It looks like 192.168.1.20:23600."); return; }
-        snprintf(ui->choices.address, sizeof(ui->choices.address), "%s", text); ui->note[0] = 0;
+        keep(ui->choices.address, sizeof(ui->choices.address), text); ui->note[0] = 0;
     } else if (what == KOC_TYPE_PLAYER) {
         if (!koc_plain_name(text, 3, 20)) { note(ui, 1, "Use 3 to 20 letters, numbers or underscores."); return; }
-        snprintf(ui->choices.player, sizeof(ui->choices.player), "%s", text); ui->note[0] = 0;
+        keep(ui->choices.player, sizeof(ui->choices.player), text); ui->note[0] = 0;
     }
 }
 
@@ -469,7 +472,7 @@ static void draw_sign_in(const KocUi *ui)
     for (int r = 0; r < KOC_QR; r++) for (int c = 0; c < KOC_QR; c++) if (koc_qr[r] >> (KOC_QR - 1 - c) & 1)
         for (int j = 0; j < DOT; j++) for (int i = 0; i < DOT; i++) canvas[(y + (QUIET + r) * DOT + j) * KOC_WIDTH + x + (QUIET + c) * DOT + i] = 0xff000000u;
     middle(&koc_small, x + size / 2, y + size + 22, SOFT, "or go to");
-    middle(&koc_strong, x + size / 2, y + size + 58, WHITE, KOC_LOGIN_PAGE + 8);
+    middle(&koc_strong, x + size / 2, y + size + 58, WHITE, &KOC_LOGIN_PAGE[8]);
     step(1, 236, "Scan the code with your phone", "Your phone's camera is enough.");
     step(2, 346, "Sign in, or create a free account", "It only needs your email. There's no password.");
     step(3, 456, "Enter the 6 numbers your phone shows", NULL);

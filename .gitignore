@@ -29,6 +29,7 @@
 !/app/layer/test/*.py
 !/app/layer/test/*.sh
 !/app/signin/
+!/app/steam/
 # Never, wherever they are.
 __pycache__/
 *.log
