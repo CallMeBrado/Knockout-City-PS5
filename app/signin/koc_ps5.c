@@ -242,6 +242,15 @@ int koc_start_take(const char *folder, char *line, size_t size)
     line[0] = 0; return 0;
 }
 
+static void mark(const char *folder, const char *name)
+{
+    char path[256]; int file;
+    place(path, sizeof(path), folder, name);
+    if ((file = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600)) >= 0) (void)close(file);
+}
+
+void koc_start_again(const char *folder) { mark(folder, "koc-again"); }
+
 /* The graphics driver asks the TV for 120 Hz when this file says so (build-app.py points it here); a TV that can't
  * stays at 60. The game's own settings then offer both. */
 void koc_start_display(void)
@@ -304,11 +313,13 @@ int koc_start_screen(const KocStart *asked)
     uint32_t *pixels, *scenery;
     PwPadPs5Ops pad_ops;
     char path[256], game[KOC_FOLDER];
-    int video_status, pad_status, osk_status = PW_ERR_STATE, running = 0, keyboard = 0, muted = 1;
+    int video_status, pad_status, osk_status = PW_ERR_STATE, running = 0, keyboard = 0, muted = 1, again, private;
     uint64_t pad_again = 0;
 
     start = asked;
     place(path, sizeof(path), asked->folder, "koc-start"); (void)unlink(path);
+    place(path, sizeof(path), asked->folder, "koc-again"); again = !unlink(path);
+    place(path, sizeof(path), asked->folder, "koc-private"); private = !access(path, F_OK);
     place(path, sizeof(path), asked->folder, "koc-skip");
     if (!unlink(path) && koc_game_find(game)) { say("skipped: the start options are the profile's"); return 0; }
     /* The title's heap is small: the pictures get pages of their own. */
@@ -321,6 +332,7 @@ int koc_start_screen(const KocStart *asked)
     if (pad_status == PW_OK) osk_status = pw_osk_ps5_open(&osk, pw_osk_ps5_system_ops(keyboard_log), pad.user_id);
     koc_ui_open(&ui, asked->folder, asked->arguments);
     if (!koc_game_find(game)) { say("the game isn't here yet"); koc_ui_need_game(&ui); }
+    else if (again) { say("back after an update private=%d", private); koc_ui_again(&ui, private); }
     say("screen pad=%s keyboard=%s signed_in=%d", pw_result_name(pad_status), pw_result_name(osk_status), ui.account.name[0] != 0);
 
     for (;;) {
@@ -367,6 +379,8 @@ int koc_start_screen(const KocStart *asked)
     }
     for (int i = 0; i < 100 && koc_steam_busy(); i++) usleep(100000);
     say("done private=%d", ui.screen == KOC_SCREEN_PRIVATE);
+    if (ui.screen == KOC_SCREEN_PRIVATE) mark(asked->folder, "koc-private");
+    else { place(path, sizeof(path), asked->folder, "koc-private"); (void)unlink(path); }
     memset(&ui, 0, sizeof(ui));
     if (osk_status == PW_OK) pw_osk_ps5_close(&osk);
     if (pad_status == PW_OK) (void)pw_pad_ps5_close(&pad);

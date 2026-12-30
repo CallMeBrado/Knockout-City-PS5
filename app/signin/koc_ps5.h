@@ -17,6 +17,8 @@ typedef struct {
 int koc_start_screen(const KocStart *start);
 /* Lets the game have 120 Hz: once /data is there. */
 void koc_start_display(void);
+/* In the game's process, before the title starts over: the next start screen goes back to the same server by itself. */
+void koc_start_again(const char *folder);
 /* In the game's process: takes those start options, once. 0 when there are none. */
 int koc_start_take(const char *folder, char *line, size_t size);
 #endif

@@ -157,6 +157,12 @@ void koc_ui_open(KocUi *ui, const char *folder, const char *args)
     go(ui, koc_account_load(folder, &ui->account) ? KOC_SCREEN_SIGN_IN : KOC_SCREEN_SERVERS);
 }
 
+void koc_ui_again(KocUi *ui, int private_server)
+{
+    if (private_server) { go(ui, KOC_SCREEN_PRIVATE); note(ui, 0, "The game was updated. Start it again."); }
+    else if (ui->account.name[0]) ui->again = 1;
+}
+
 /* Rows of the list: the servers, then the private one. */
 static int rows(const KocUi *ui) { return ui->count + 1; }
 
@@ -261,6 +267,7 @@ void koc_ui_pad(KocUi *ui, uint32_t held, uint64_t now)
         return;
     }
     if (ui->typing || ui->start[0]) return;
+    if (fresh) ui->again = 0;
     for (size_t i = 0; i < sizeof(order) / sizeof(order[0]); i++)
         if (fresh & order[i]) { pressed(ui, order[i]); break; }
     if (fresh & arrows) { ui->repeat = fresh & arrows & -(fresh & arrows); ui->repeat_at = now + FIRST_REPEAT_MS; }
@@ -365,8 +372,16 @@ void koc_ui_answer(KocUi *ui)
         break;
     default: break;
     }
+    const int listed = r->ask == KOC_ASK_SERVERS && r->result == KOC_OK;
     memset(r, 0, sizeof(*r));
     if (next) ask(ui, next);
+    else if (listed && ui->again) {
+        ui->again = 0;
+        if (ui->screen == KOC_SCREEN_SERVERS && ui->row < ui->count && ui->servers[ui->row].online && !strcmp(ui->servers[ui->row].name, ui->choices.server)) {
+            pressed(ui, KOC_CROSS);
+            snprintf(line, sizeof(line), "The game was updated. Going back to %.60s.", ui->choices.server); note(ui, 0, line);
+        } else note(ui, 0, "The game was updated. Pick a server to go on.");
+    }
 }
 
 const char *koc_ui_keyboard(const KocUi *ui)

@@ -65,6 +65,22 @@ enum { PW_WINE64_MAX_FRAME""")
 change('        const PwPadPs5 *seen = &pad;\n', '        const PwPadPs5 *seen = &pad;\n        int direct = pad_read && !pad.intercepted && pad.core.connected;\n')
 change('            seen = &game_pad;\n', '            seen = &game_pad;\n            direct = direct && !neutral && held == pad.core.previous_buttons;\n')
 change('if (!presented) usleep(PW_WINE64_TICK_US);', 'if (!presented) koc_wait_tick(&pad, direct, set_pad, PW_WINE64_TICK_US);')
+# After an update the game restarts itself, which ends in a crash here. So when it ends right after saying so, the title
+# starts over instead of closing. A few times at most, so that it can never go round and round.
+change('typedef struct PwFdForward {', """static _Atomic uint64_t koc_restarting;
+static int koc_back;
+
+typedef struct PwFdForward {""")
+change('            PS5LOG_LOG("%s %s", forward->tag, buffer);\n', '            PS5LOG_LOG("%s %s", forward->tag, buffer);\n            if (strstr(buffer, "Restarting game_app")) koc_restarting = now_ns();\n')
+change('    if (!app && single_program()) {\n', '    if (!app && single_program() && !koc_back) {\n')
+change('    restart_title(NULL, launch.cycle + 1u, "wine-exit");\n', """    if (koc_restarting && now_ns() - koc_restarting < 30000000000ull && launch.cycle < 3) {
+        koc_start_again(library_root);
+        koc_back = 1;
+        restart_title(NULL, launch.cycle + 1u, "game-update");
+        koc_back = 0;
+    }
+    restart_title(NULL, launch.cycle + 1u, "wine-exit");
+""")
 # The start screen (signin/): sign in and pick a server, before the game's own process.
 change('#include "../include/prospero_win.h"\n', '#include "../include/prospero_win.h"\n#include "../koc/koc_game.h"\n#include "../koc/koc_ps5.h"\n#include "../koc/koc_splash.h"\n')
 # The game is on whichever drive the player picked: both processes look, and put its place into the profile.

@@ -41,6 +41,7 @@ typedef struct {
     KocType typing;                     /* the caller opens the keyboard, then koc_ui_typed() */
     uint32_t held, repeat; uint64_t repeat_at, renew_at, now;
     int dirty, frame;
+    int again;                          /* join the last server as soon as the list is there; any button stops it */
     /* Getting the game: the way, then the drive when there are several; both are shown until the game is there. */
     KocDrive drives[KOC_DRIVES_MAX]; int drive_count, drive, by_hand, sure;
     KocImport import; KocSteam steam; uint64_t shown_at;
@@ -52,6 +53,8 @@ void koc_ui_open(KocUi *ui, const char *folder, const char *args);
 /* The game isn't there: first of all, get it. The caller looks at the drives while the first two screens are up,
  * and runs the import or the download while koc_ui_getting() asks for it, telling how it goes. */
 void koc_ui_need_game(KocUi *ui);
+/* The game closed for its own update: back to where the player was. */
+void koc_ui_again(KocUi *ui, int private_server);
 void koc_ui_drives(KocUi *ui, const KocDrive *drives, int count);
 typedef enum { KOC_GET_NOTHING, KOC_GET_DRIVES, KOC_GET_IMPORT, KOC_GET_STEAM } KocGetting;
 KocGetting koc_ui_getting(const KocUi *ui, KocDrive *drive);
