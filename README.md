@@ -29,7 +29,7 @@
 - 🔄 **Reopens after game updates** and goes back to your server.
 
 > [!NOTE]
-> This is in testing. The Steam download, phone sign-in, online start, the Performance picture and reopening after an update have worked on a real PS5. The PS5 settings menu and anonymous logs are new and haven't been confirmed there yet.
+> This is in testing. The Steam download, phone sign-in, online start, the Performance picture, reopening after an update and anonymous logs have worked on a real PS5. The PS5 settings menu is new and hasn't been confirmed there yet.
 
 ## Screenshots
 
