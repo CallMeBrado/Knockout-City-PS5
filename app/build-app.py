@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+"""Puts the app together in out/PPSA94050: prospero-win's release, our own title (build-title.sh), and a Windows
+folder and profile for Knockout City. No game files go in.
+
+  python build-app.py [--username NAME] [--backend IP:PORT]
+"""
+import argparse, re, shutil
+from pathlib import Path
+
+A = Path(__file__).resolve().parent
+TITLE, GAME = "PPSA94050", "knockout-city"
+RELEASE, OUT = A / "release" / "PPSA99995", A / "out" / TITLE
+SDT = A / "reference-sdt" / "prefix"     # Sonic Dream Team for PS5 (LGPL-2.1): its clean registry and file layout
+DXVK = A / "downloads" / "dxvk" / "dxvk-2.6.2" / "x64"
+PE = RELEASE / "win" / "wine" / "lib" / "wine" / "x86_64-windows"
+parser = argparse.ArgumentParser()
+parser.add_argument("--username", default="Player1")
+parser.add_argument("--backend", default="172.30.0.106:23600")
+args = parser.parse_args()
+assert re.fullmatch(r"[A-Za-z0-9_-]{3,64}", args.username) and re.fullmatch(r"[\d.]+:\d+", args.backend)
+
+shutil.rmtree(OUT, ignore_errors=True)
+# The game is 64-bit and draws with Vulkan: no 32-bit Wine and no OpenGL driver.
+shutil.copytree(RELEASE, OUT, ignore=lambda d, names: [n for n in names if n in ("i386-windows", "mesa-zink")])
+title = A / "out" / "title"
+for name in ("eboot.bin", "lapy.elf", "sce_sys/param.json", "sce_sys/icon0.png"):
+    shutil.copy(title / name, OUT / name)
+(OUT / "mesa-zink-manifest.json").unlink()
+shutil.copytree(A / "reference-sdt" / "LICENSES" / "dxvk", OUT / "LICENSES" / "dxvk")
+
+resources = OUT / "resources"
+prefix = resources / "prefixes" / GAME
+shutil.copytree(SDT / "template", prefix)
+# Git on Windows may have given the template's text files Windows line endings. Wine on the console reads the
+# drive links (c: and z:) literally, so with those it finds no Z: drive and can't open the game.
+for f in prefix.rglob("*"):
+    if f.is_file() and f.name in (".pw-symlinks", ".update-timestamp", "winevulkan.json", "win.ini", "system.ini"):
+        f.write_bytes(f.read_bytes().replace(b"\r\n", b"\n"))
+assert (prefix / "dosdevices" / ".pw-symlinks").read_bytes() == b"c:\t../drive_c\nz:\t/\n"
+windows = prefix / "drive_c" / "windows"
+system32 = windows / "system32"
+placed = set()
+for line in (SDT / "manifest.tsv").read_text(encoding="utf-8").splitlines():
+    rel, source, _ = line.split("\t")
+    if source.startswith("wine:usr/"):
+        origin = RELEASE / "win" / "wine" / source[len("wine:usr/"):]
+    elif source.startswith("dxvk:"):
+        origin = DXVK / source.split("/")[-1]
+    else:
+        continue                         # that game's own two DLLs, and files already in the template
+    if not origin.is_file():
+        assert origin.name == "winex11.drv", f"missing {origin}"     # PC only
+        continue
+    target = prefix / "drive_c" / rel
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy(origin, target)
+    placed.add(target.name.lower())
+extra = 0
+for f in PE.iterdir():                   # and the rest of Wine's own programs: which ones this game uses isn't known yet
+    if f.suffix in (".dll", ".exe", ".drv", ".ocx", ".cpl", ".acm", ".ax", ".sys") and f.name.lower() not in placed:
+        folder = system32 / "drivers" if f.suffix == ".sys" else system32
+        folder.mkdir(exist_ok=True)
+        shutil.copy(f, folder / f.name)
+        extra += 1
+# The app's own layer between the game and the graphics driver: shorter delay and the frame counter (build-layer.sh).
+for folder in (system32, OUT / "win" / "wine" / "lib" / "wine" / "x86_64-windows"):
+    assert (folder / "vulkan-1.dll").is_file(), folder
+    shutil.copy(A / "out" / "layer" / "vulkan-1.dll", folder / "vulkan-1.dll")
+for name in ("explorer.exe",):
+    if not (windows / name).is_file():
+        shutil.copy(PE / name, windows / name)
+
+for reg in prefix.glob("*.reg"):
+    text = reg.read_bytes().decode("utf-8")
+    text = text.replace("PPSA99977", TITLE).replace("C:\\\\users\\\\root", "C:\\\\users\\\\prospero")
+    if reg.name == "user.reg":           # that game's crash fix isn't used here
+        text, n = re.subn(r'"version"="native,builtin"\n', "", text)
+        text, m = re.subn(r"(?ms)^\[Software\\\\HARDlight.*?(?=^\[|\Z)", "", text)
+        assert n == 1 and m >= 1
+    assert "sonic" not in text.lower(), reg
+    reg.write_bytes(text.encode("utf-8"))
+for folder in ("AppData/Local/Temp", "AppData/LocalLow", "AppData/Roaming", "Desktop", "Documents", "Saved Games"):
+    (prefix / "drive_c" / "users" / "prospero" / folder).mkdir(parents=True)
+(prefix / "drive_c" / "ProgramData").mkdir()
+
+(resources / "profiles").mkdir()
+line = f"-username={args.username} -backend={args.backend} -lang=en -log_level=info"
+profile = (A / "title" / f"{GAME}.profile").read_text(encoding="utf-8").replace("@ARGUMENTS@", line)
+(resources / "profiles" / f"{GAME}.profile").write_text(profile, encoding="utf-8", newline="\n")
+(resources / "profiles" / "profiles.lst").write_text(f"{GAME}.profile\n", newline="\n")
+# Wine tells the game every screen is 60 Hz (patch 0400: mode.dmDisplayFrequency = 60). Say 120, so its settings show
+# and offer it. The instruction is "mov dword [rbp-0x88], 60", after the same structure's width, height and flags.
+wine = OUT / "win" / "wine" / "lib" / "wine" / "x86_64-unix" / "win32u.prx"
+data = wine.read_bytes()
+was = bytes.fromhex("c78578ffffff3c000000")
+assert data.count(was) == 1
+wine.write_bytes(data.replace(was, was[:6] + (120).to_bytes(4, "little")))
+# The graphics driver asks the TV for 120 Hz when both of these bits are set, and stays at 60 if it says no.
+# It reads them from /app0/sce_sys/param.json, which is gone once the title has left its sandbox (it runs elevated),
+# so this copy of the driver reads a file under /data instead. A driver from source needs only PS5_VIDEOOUT_PARAM_JSON.
+driver = OUT / "win" / "wine" / "lib" / "wine" / "x86_64-unix" / "libvulkan.prx"
+was, now = b"/app0/sce_sys/param.json\0", b"/data/PPSA94050/hz.json\0"
+data = driver.read_bytes()
+assert data.count(was) == 1 and len(now) <= len(was)
+driver.write_bytes(data.replace(was, now.ljust(len(was), b"\0")))
+param = OUT / "sce_sys" / "param.json"
+text = param.read_text(encoding="utf-8")
+text, n = re.subn(r'("attribute3":\s*)\d+', lambda m: m[1] + str(0x80040), text)
+assert n == 1
+param.write_text(text, encoding="utf-8", newline="\n")
+size = sum(f.stat().st_size for f in OUT.rglob("*") if f.is_file())
+print(f"{OUT}: {size / 1e6:.0f} MB, {len(placed)} listed and {extra} more Wine files")

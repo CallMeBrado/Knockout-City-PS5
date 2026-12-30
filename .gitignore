@@ -1,0 +1,42 @@
+# Only our own code goes in: everything is left out unless it is named here. That keeps the game's files, builds,
+# downloads, logs, saves and anything signed in with out of the repository, also files that turn up later.
+/*
+!/.gitignore
+!/.gitattributes
+!/README.md
+!/Knockout City PS5.cmd
+!/koc_ps5.py
+!/work/
+/work/*
+!/work/*.py
+!/work/*.sh
+!/work/test-profile.txt
+!/app/
+/app/*
+!/app/*.py
+!/app/*.sh
+!/app/SOURCES.md
+!/app/title/
+/app/title/*
+!/app/title/knockout-city.profile
+!/app/layer/
+/app/layer/*
+!/app/layer/*.c
+!/app/layer/test/
+/app/layer/test/*
+!/app/layer/test/*.c
+!/app/layer/test/*.h
+!/app/layer/test/*.py
+!/app/layer/test/*.sh
+!/app/signin/
+# Never, wherever they are.
+__pycache__/
+*.log
+*.prx
+*.elf
+*.bin
+*.dll
+*.exe
+koc-account.json
+koc-choices.json
+koc-start
