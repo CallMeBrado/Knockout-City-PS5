@@ -183,6 +183,25 @@ change("""        /* XInput controller 0: the DualSense, and in a script build t
         /* XInput controller 0: the DualSense, and in a script build the
 """)
 open(p, 'w').write(s)
+# The PS5's keyboard in the middle of the screen: its place is given for a screen of 1920x1080, and 0,0 is the top left.
+p = 'native/pw_osk_ps5.c'; s = open(p).read()
+change('    osk->param.horizontal_alignment = SCE_IME_ALIGN_CENTER;\n', '    osk->param.posx = 960.0f;\n    osk->param.posy = 540.0f;\n    osk->param.horizontal_alignment = SCE_IME_ALIGN_CENTER;\n')
+open(p, 'w').write(s)
+# The Enter after a typed line waits until the game has taken the last letters, and is held as long as a finger would.
+p = 'src/pw_osk.c'; s = open(p).read()
+change('    if (osk->ups) let_go = osk->up[0].vk;\n', '''    if (osk->ups && osk->up[0].vk == VK_RETURN) {
+        static unsigned held;
+        if (++held < 4) return 0;
+        held = 0;
+    }
+    if (osk->ups) let_go = osk->up[0].vk;
+''')
+change('    if (osk->enter && let_go != VK_RETURN) {\n', '''    if (osk->enter && let_go != VK_RETURN) {
+        static unsigned waited;
+        if (++waited < 10) return count;
+        waited = 0;
+''')
+open(p, 'w').write(s)
 p = 'tools/build_native_local.sh'; s = open(p).read()
 change('    wine/ps5/pw_wine_prx.c\n)', '    wine/ps5/pw_wine_prx.c\n    koc/koc_ps5.c koc/koc_ui.c koc/koc_api.c koc/koc_net.c koc/koc_qr_make.c\n    koc/koc_game.c koc/koc_picture.c koc/koc_import.c koc/koc_steam.c koc/koc_unpack.c koc/koc_inflate.c koc/koc_splash.c\n    koc/koc_port.c koc/koc_scrub.c koc/koc_kit_telemetry.c koc/koc_kit_ui.c koc/koc_kit_settings.c koc/koc_kit_jpeg.c\n    koc/zlib_inflate.c koc/zlib_inftrees.c koc/zlib_inffast.c koc/zlib_adler32.c\n)')
 change('        -I"$root/native/ps5log"', '        -I"$root/koc" -I"$root/native/ps5log"')

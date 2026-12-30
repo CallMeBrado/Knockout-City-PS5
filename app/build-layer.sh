@@ -48,7 +48,7 @@ XInputGetBatteryInformation 7
 XInputGetKeystroke 8
 XInputGetStateEx 100
 EOP
-printf 'LIBRARY kernel32.dll\nEXPORTS\n  GetModuleHandleA\n  GetProcAddress\n  VirtualProtect\n' > pad-kernel32.def
+printf 'LIBRARY kernel32.dll\nEXPORTS\n  GetModuleHandleA\n  GetProcAddress\n  GetTickCount64\n  VirtualProtect\n' > pad-kernel32.def
 llvm-dlltool -m i386:x86-64 -d pad-kernel32.def -l pad-kernel32.lib
 clang --target=x86_64-pc-windows-msvc -std=c11 -O2 -Wall -Wextra -Werror -Wno-cast-function-type -ffreestanding -fno-stack-protector -mno-stack-arg-probe -fno-builtin -nostdlibinc -c pad.c -o pad.obj
 lld-link /dll /nologo /entry:entry /nodefaultlib /subsystem:windows /def:pad.def /noimplib /Brepro /out:xinput1_4.dll pad.obj pad-kernel32.lib

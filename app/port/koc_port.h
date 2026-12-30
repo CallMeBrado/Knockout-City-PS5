@@ -4,7 +4,7 @@
 #define KOC_PORT_H
 #include <stdint.h>
 
-#define KOC_VERSION "0.9.3"
+#define KOC_VERSION "0.9.4"
 
 /* The controller as the title read it, in scePadRead's bits; the menu takes away what isn't meant for the game. */
 typedef struct { uint32_t held; uint8_t lx, ly; } KocPortPad;
