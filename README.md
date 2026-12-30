@@ -29,7 +29,7 @@
 - 🔄 **Reopens after game updates** and goes back to your server.
 
 > [!NOTE]
-> This is in testing. The Steam download, phone sign-in and online start have worked on a real PS5. The picture choice, the PS5 settings menu, anonymous logs and reopening after an update are new and haven't been confirmed there yet.
+> This is in testing. The Steam download, phone sign-in, online start, the Performance picture and reopening after an update have worked on a real PS5. The PS5 settings menu and anonymous logs are new and haven't been confirmed there yet.
 
 ## Screenshots
 
@@ -150,6 +150,7 @@ The finished app is in `app/out/PPSA94050`.
 | `app/portkit/` | The parts of ps5-port-kit they are made with |
 | `app/title/` | The app's profile, icon and art |
 | `app/build-title.sh`, `app/build-app.py` | Build the program, then the app folder |
+| `app/install-update.py` | Puts a new version over the one on a PS5 and keeps the game, sign-in and settings |
 | `app/first-launch.py` | Resets a PS5 to a first launch. **Deletes the game from it** |
 | [docs/test-kit.md](docs/test-kit.md) | The older PC test kit |
 
