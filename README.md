@@ -63,19 +63,11 @@ These are the app's own start screens, drawn with example players and servers.
 
 ### With RecompStore
 
-No computer needed. You need [RecompStore](https://github.com/elripalda/RecompStore) on your PS5.
+No computer needed.
 
-1. In RecompStore, open **Settings**, then **Sources**, and choose **Add a Source**.
-2. Enter this address. You can also send it from your phone with **My PS5** on [recompstore.com](https://recompstore.com):
-
-   ```text
-   github.com/CallMeBrado/Knockout-City-PS5
-   ```
-
-3. Open **Catalog**, then **Your Sources**, and install **Knockout City**.
-4. Open it from the home screen and follow [First launch](#first-launch).
-
-Knockout City isn't in RecompStore's own catalog yet, which is why you add this page as a source.
+1. Open **Games** in [RecompStore](https://github.com/elripalda/RecompStore) on your PS5.
+2. Find [Knockout City](https://recompstore.com/game/PPSA94050) by **CallMeBrado** and choose **Install**.
+3. Open it from the home screen and follow [First launch](#first-launch).
 
 ### Manually
 
